@@ -9,6 +9,53 @@ e il progetto aderisce a [Semantic Versioning](https://semver.org/lang/it/).
 ## [Unreleased]
 
 ---
+## [1.17.0] — 2026-12-06
+
+Più indici insieme, e il menu degli indici già fatti (giro 12). Fino alla 1.16.3 l'indice della Knowledge Base era uno solo: indicizzare una sorgente cancellava quella di prima, e per tornare a un vault bisognava riscriverne il percorso e ricalcolare tutto. Ora ogni sorgente ha il suo indice, gli indici convivono, e il pannello li propone in un menu.
+
+> **Che cosa succede agli indici già fatti.** Al primo avvio con la 1.17.0 l'indice che hai **si adotta così com'è: non c'è niente da rifare**. Compare nel menu «Indice in uso» con il nome della sua sorgente (se è stato fatto con la 1.16.3) oppure come «indice precedente (sorgente non registrata)» (se è più vecchio): si interroga subito, e si può cancellare.
+>
+> **Gli indici fatti con la 1.17.0 serviranno così come sono all'aggiornamento dei soli file cambiati** (previsto per la 1.18.0): in ogni chunk sono già scritti i dati del suo file. Un vault grande si indicizza una volta sola, adesso.
+
+### Aggiunto
+- **Un indice per sorgente.** Ogni vault, cartella o wiki ha la sua raccolta in ChromaDB, con un nome stabile ricavato dal tipo e da una chiave della sorgente (`rag/index_info.py`: `source_key`, `collection_name`), per esempio `kb_local_ferrolago-brain_a4c06fb67e6c`. Per cartelle e vault la chiave è il percorso assoluto risolto (la stessa cartella scritta con la barra finale, in modo relativo o con `~` è la stessa sorgente); per MediaWiki l'indirizzo più il percorso dell'API; per DokuWiki l'indirizzo più i namespace. **Mai le credenziali**: dall'indirizzo si tolgono nome utente, password e quello che segue `?`. Indicizzare una sorgente non tocca gli indici delle altre. La KB delle chat non cambia
+- **Il menu «Indice in uso»** nel pannello «📚 Knowledge Base»: gli indici già fatti, uno per riga, con l'icona del tipo, il nome, i documenti, i chunk e la data («🟣 Ferrolago_Brain · 80 doc · 392 chunk · 06/12»). Si sceglie e si interroga subito: niente percorso da riscrivere, niente password, niente attesa. Vale per vault, cartelle, MediaWiki e DokuWiki. All'avvio è scelto l'ultimo indice usato. Sotto il menu, le statistiche dell'indice scelto
+- **«🔄 Rifai» e «🗑️ Cancella»** per l'indice scelto, tutti e due con conferma. «Rifai» mostra prima la stima (chunk e tempo) e usa percorso, estensioni ed esclusioni registrati con l'indice, se la cartella c'è ancora (se non c'è lo dice); per una wiki di `wiki_sources.yaml` usa la configurazione del file; per una wiki configurata a mano dice di ripassare da «Indicizza una sorgente nuova», perché le credenziali non si conservano con l'indice. «Cancella» toglie quell'indice e solo quello
+- **Il riquadro richiudibile «➕ Indicizza una sorgente nuova»** con tutto quello che c'era: tipo di sorgente, percorso o indirizzo, parametri dei chunk, pulsante. È chiuso se c'è almeno un indice, aperto se non ce n'è nessuno. Se la sorgente scritta ha già un indice lo dice («ha già un indice del 06/12: verrà rifatto») invece di farne un doppione; se no, dice che gli altri indici restano
+- **Rifare un indice non perde quello vecchio** (`rag/vector_store.py`: `begin_index`, `commit_index`, `abort_index`). L'indice nuovo si costruisce in una raccolta provvisoria, che prende il posto della vecchia solo quando è completa. Se l'indicizzazione si interrompe o dà errore, l'indice di prima resta com'era e si continua a interrogare; le raccolte provvisorie rimaste si tolgono all'avvio successivo. Fino alla 1.16.3 l'indice veniva svuotato prima di avere i chunk nuovi
+- **I dati per file in ogni chunk** di cartelle e vault (`rag/adapters/local_folder.py`, `rag/models.py`): il percorso relativo alla sorgente (`rel_path`), la dimensione (`file_size`), la data di modifica in nanosecondi (`file_mtime_ns`) e un'impronta del contenuto (`file_hash`, BLAKE2b a 128 bit). `source` resta il percorso assoluto, per le citazioni. Servono alla 1.18.0 per ricalcolare solo i file cambiati. L'impronta costa pochissimo: ho misurato sul mio portatile (06/12/2026) 0,1 secondi per i 2.929 file (38 MB) di un vault grande, 1 millisecondo per le 80 note di Ferrolago
+- **Con l'indice si registrano anche** il nome da mostrare, il tipo di vault, l'id della sorgente in `wiki_sources.yaml` (se viene da lì), le estensioni, le esclusioni, la ricorsione. Il modello degli embedding c'era già. Mai password o token
+- **Con la conversazione si salva l'indice in uso** (`kb_index`), così riaprendola torna il suo indice anche se è di una wiki
+- Test: `test_kb_more_indexes` (31 test)
+
+### Cambiato
+- **Il registro degli indici sono le raccolte stesse**, con i loro metadati `index_…`: non c'è un file a parte che li elenchi, quindi l'elenco non può restare vecchio. Leggerlo costa poco: i metadati e il numero dei chunk di ogni raccolta, mai i chunk. L'indice in uso è una preferenza, in `knowledge_base/active_index.json`; se manca o indica un indice che non c'è più, vale l'indice più recente
+- **La raccolta di prima (`wiki_knowledge_base`) si adotta lasciandole il suo nome**: non si rinomina e non si ricalcola. Se è stata fatta con la 1.16.3 le si aggiungono, una volta, la chiave della sorgente e il tipo di vault. Prende il nome nuovo la prima volta che la rifai
+- **Un indice fatto con un altro modello degli embedding non viene più azzerato in silenzio.** Fino alla 1.16.3 la raccolta veniva cancellata all'avvio. Ora resta: nel menu ha «· da rifare», un avviso dice con quale modello è stata fatta, e finché non la rifai non si interroga (i suoi vettori sono di un altro modello). Vale per ogni raccolta
+- **Aprire una conversazione salvata attiva l'indice della sua sorgente**, se c'è. Se non c'è, l'avviso della 1.16.3, adattato: «⚠️ Questa conversazione usava la cartella «A», che non ha un indice. L'indice in uso è «B» (…): le risposte cercano lì. Per usare «A» aprila in «➕ Indicizza una sorgente nuova»: l'indicizzazione non parte da sola.» Il riquadro si apre con il tipo giusto e il percorso già scritto
+- **La ricerca usa l'indice in uso, e solo quello.** Interrogare più indici insieme non c'è ancora
+- La data dell'indice si registra con i microsecondi, per elencare gli indici dal più recente
+- Con la conversazione si salva la cartella dell'indice in uso, non più il percorso scritto nel campo (che ora può essere un altro)
+- Versione 1.17.0 (`config/constants.py`, `pyproject.toml`); il banner «✨ Novità» presenta il menu degli indici
+
+### Corretto
+- **Il campo del percorso del vault si riempie aprendo una conversazione salvata** (restava vuoto: la sua chiave è per tipo di vault e nessuno la riempiva)
+- **Due schede del browser**: se una rifà o cancella l'indice che l'altra ha in uso, l'altra non dà più un errore di ChromaDB. Rilegge l'elenco e lo dice: «ℹ️ L'indice in uso è stato rifatto da un'altra scheda: ora uso quello nuovo.» oppure «ℹ️ L'indice che era in uso non c'è più (…). Ora è in uso «B».»
+
+### Tolto
+- **La riga «l'indice di «X» verrà sostituito»** della 1.16.3: indicizzare una sorgente non sostituisce più l'indice di un'altra
+- Il riquadro verde «🟣 Vault Obsidian attivo · Ultima sync …» sotto le statistiche: le stesse cose le dicono il menu e la riga «🕐 Indice del …»
+
+### Limiti
+- **Lo spazio su disco dopo una cancellazione non torna subito.** ChromaDB toglie l'indice dal database ma lascia sul disco le cartelle dei suoi dati e non rimpicciolisce `chroma.sqlite3`. Nella prova, la cartella `vectorstore/` è rimasta di 278 MB anche dopo aver cancellato tutti gli indici (quasi tutto era già lì da indicizzazioni di versioni precedenti). Per riavere lo spazio: a app spenta, e senza indici da tenere, cancellare la cartella `knowledge_base/vectorstore/`
+- Una wiki configurata a mano non si rifà con «Rifai»: si ripassa da «Indicizza una sorgente nuova» riscrivendo le credenziali
+- Rifare un indice occupa, per il tempo del calcolo, lo spazio di due indici della stessa sorgente
+- Si rifà ancora tutto l'indice di una sorgente: l'aggiornamento dei soli file cambiati è per la 1.18.0
+
+### Documentazione
+- Manuale (intestazione, Cap. 8.1, 9.1, 9.3, 9.4, 14.1, 14.2, 14.3, 14.4, 18.2, Appendice C) e README
+
+---
 ## [1.16.3] — 2026-12-06
 
 L'indice della Knowledge Base che si vede (giro 11). L'indice ChromaDB restava già su disco fra un avvio e l'altro, ma l'Interface non lo faceva capire e lo rifaceva senza motivo: al talk del 5 dicembre, con «0 documenti» nel banner, si è premuto «Indicizza» e in sala sono passati 45 secondi. In questa versione **non cambia come si costruisce l'indice** (si rifà sempre tutto, e la raccolta è una sola): lo si rende visibile e non lo si butta via.

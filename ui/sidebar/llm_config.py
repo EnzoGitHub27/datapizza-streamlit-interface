@@ -408,10 +408,12 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
     # 🔒 v1.16.0: fuori casa = cloud o host su internet (destinazione reale)
     if destination["outside"]:
         from core.persistence import conversation_has_sensitive_content
+        from ui.sidebar.knowledge_base import conversation_kb_fields  # v1.17.0
         session_data = {
             "knowledge_base": {
                 "use_knowledge_base": st.session_state.get("use_knowledge_base", False),
-                "kb_folder_path": st.session_state.get("kb_folder_path", ""),
+                # v1.17.0 — la cartella dell'indice in uso, non il campo scritto
+                "kb_folder_path": conversation_kb_fields()["kb_folder_path"],
             },
             "messages": st.session_state.get("messages", []),
         }

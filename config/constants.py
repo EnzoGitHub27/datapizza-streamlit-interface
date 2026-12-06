@@ -8,9 +8,9 @@ from pathlib import Path
 # VERSIONE
 # ============================================================================
 
-VERSION = "1.16.3"
+VERSION = "1.17.0"
 VERSION_STRING = f"v{VERSION}"
-VERSION_DESCRIPTION = "📚 L'indice della Knowledge Base si vede: il banner dice sorgente, documenti, chunk e data, anche dopo un riavvio. Aprire una conversazione non reindicizza più. Chunk predefiniti 1200/200."
+VERSION_DESCRIPTION = "📚 Più indici insieme: ogni vault, cartella o wiki ha il suo indice, e nel pannello della Knowledge Base li scegli da un menu senza riscrivere il percorso. Gli indici già fatti restano: niente da rifare."
 
 # ============================================================================
 # PATHS

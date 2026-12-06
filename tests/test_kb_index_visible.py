@@ -51,6 +51,9 @@ class FakeHelper:
 
 def _restart():
     """Come un riavvio dell'app: i singleton del modello si azzerano."""
+    from rag import vector_store
+
+    vector_store._cleaned_paths.clear()  # v1.17.0: le provvisorie si tolgono all'avvio
     embeddings._helper_singleton = None
     embeddings._helper_init_failed = False
     embeddings._embedding_function_singleton = None
@@ -148,42 +151,63 @@ def test_indice_vecchio_senza_dati_documenti_contati_e_resto_non_registrato(tmp_
     assert KnowledgeBaseManager().get_stats()["document_count"] == 4
 
 
-def test_se_la_raccolta_si_svuota_o_si_rifa_i_dati_vecchi_non_restano(tmp_path):
+def test_se_un_indice_si_cancella_o_si_rifa_i_dati_vecchi_non_restano(tmp_path):
+    # v1.17.0 — ogni sorgente ha la sua raccolta: i dati dell'indice stanno
+    # con lei, e spariscono con lei
     first = _manager(_folder(tmp_path, "Primo", notes=2))
     assert first.index_documents()
     assert index_info.source_name(first.get_stats()["index"]) == "Primo"
 
-    # un'altra sorgente: la raccolta è una sola, i dati sono i suoi
-    second = _manager(_folder(tmp_path, "Secondo", notes=5), chunk_size=400, chunk_overlap=0)
+    # un'altra sorgente: i dati in uso sono i suoi
+    folder = _folder(tmp_path, "Secondo", notes=5)
+    second = _manager(folder, chunk_size=400, chunk_overlap=0)
     assert second.index_documents()
     stats = second.get_stats()
     assert index_info.source_name(stats["index"]) == "Secondo"
     assert stats["document_count"] == 5
     assert index_info.format_params(stats["index"]) == "400/0"
 
-    second.clear()
-    stats = second.get_stats()
+    # rifatta con altri valori: restano solo i dati nuovi
+    again = _manager(folder, chunk_size=200, chunk_overlap=50)
+    assert again.index_documents()
+    assert index_info.format_params(again.get_stats()["index"]) == "200/50"
+    assert [index_info.entry_name(e) for e in again.list_indexes()].count("Secondo") == 1
+
+    # cancellata: di «Secondo» non resta niente, in uso torna «Primo»
+    again.clear()
+    stats = again.get_stats()
+    assert [index_info.entry_name(e) for e in again.list_indexes()] == ["Primo"]
+    assert index_info.source_name(stats["index"]) == "Primo" and stats["document_count"] == 2
+    again.clear()
+    stats = again.get_stats()
     assert stats["document_count"] == 0 and stats["chunk_count"] == 0 and stats["index"] == {}
-    assert not any(k.startswith("index_") for k in (second.vector_store.collection.metadata or {}))
+    assert again.list_indexes() == [] and again.vector_store.collection is None
 
 
 def test_un_indice_incompleto_non_si_registra_come_buono(tmp_path, monkeypatch):
     manager = _manager(_folder(tmp_path, notes=6))
     calls = []
-    real_add = manager.vector_store.collection.add
+    real_begin = manager.vector_store.begin_index
 
-    def flaky_add(**kwargs):
-        calls.append(1)
-        if len(calls) > 1:
-            raise RuntimeError("disco pieno (finto)")
-        real_add(**kwargs)
+    def flaky_begin(name):
+        provisional = real_begin(name)
+        real_add = provisional.add
+
+        def flaky_add(**kwargs):
+            calls.append(1)
+            if len(calls) > 1:
+                raise RuntimeError("disco pieno (finto)")
+            real_add(**kwargs)
+
+        monkeypatch.setattr(provisional, "add", flaky_add)
+        return provisional
 
     monkeypatch.setattr("rag.vector_store.EMBED_BATCH_SIZE", 8)
-    manager.vector_store.clear()
-    monkeypatch.setattr(manager.vector_store, "clear", lambda: None)
-    monkeypatch.setattr(manager.vector_store.collection, "add", flaky_add)
+    monkeypatch.setattr(manager.vector_store, "begin_index", flaky_begin)
     assert manager.index_documents() is False
+    assert len(calls) == 2
     assert not index_info.is_recorded(manager.vector_store.get_index_info())
+    assert manager.list_indexes() == [], "niente indice a metà nell'elenco"
 
 
 # ============================================================================
@@ -213,28 +237,30 @@ def test_il_banner_dice_sorgente_documenti_chunk_data_e_parametri():
     assert index_info.banner_text(wiki).startswith("wiki.example.com · 10 documenti | 30 chunks")
 
 
-def test_le_righe_prima_del_pulsante():
-    same = "/home/gilles/Vault/Ferrolago_Brain/"
-    # stessa sorgente, stessi valori: niente da dire
-    assert index_info.index_notes(FERROLAGO, "local", same, 2000, 200) == []
-    # stessa sorgente, cursori diversi
-    [(level, text)] = index_info.index_notes(FERROLAGO, "local", same, 1200, 200)
-    assert level == "info"
-    assert "costruito con 2000/200" in text and "(1200/200) va rifatto" in text
-    # il percorso non è ancora scritto: i cursori si confrontano lo stesso
-    assert len(index_info.index_notes(FERROLAGO, "local", "", 1200, 200)) == 1
-    # un'altra sorgente: l'indice verrà sostituito
-    [(level, text)] = index_info.index_notes(FERROLAGO, "local", "/home/gilles/Vault/Altro", 2000, 200)
-    assert level == "warning"
-    assert "l'indice di «Ferrolago_Brain» (80 documenti | 229 chunks) verrà sostituito" in text
-    [(level, _)] = index_info.index_notes(FERROLAGO, "mediawiki", "https://wiki.example.com", 2000, 200)
-    assert level == "warning"
-    # indice vuoto: niente
-    assert index_info.index_notes({"chunk_count": 0}, "local", same, 1200, 200) == []
-    # indice vecchio senza dati
-    old = {"document_count": 4, "chunk_count": 12, "index": {"documents": 4}}
-    [(level, text)] = index_info.index_notes(old, "local", same, 1200, 200)
-    assert level == "warning" and "sorgente non registrata" in text
+def test_la_riga_prima_del_pulsante():
+    # v1.17.0 — la riga «l'indice di X verrà sostituito» non c'è più:
+    # indicizzare una sorgente non tocca gli indici delle altre
+    entry = {"name": "kb_local_ferrolago-brain_x", "info": FERROLAGO["index"],
+             "document_count": 80, "chunk_count": 229}
+    key = index_info.source_key("local", "/home/gilles/Vault/Ferrolago_Brain/")
+    # la sorgente ha già un indice: verrà rifatto, non se ne fa un doppione
+    text = index_info.new_source_note([entry], "local", key, 2000, 200)
+    assert "«Ferrolago_Brain» ha già un indice del 05/12: verrà rifatto." in text
+    assert "resta finché il nuovo non è completo" in text
+    # con i cursori diversi dai valori dell'indice, lo dice
+    text = index_info.new_source_note([entry], "local", key, 1200, 200)
+    assert "verrà rifatto con chunk 1200/200 (ora è 2000/200)" in text
+    # un'altra sorgente: gli altri indici restano
+    other = index_info.source_key("local", "/home/gilles/Vault/Altro")
+    text = index_info.new_source_note([entry], "local", other, 1200, 200)
+    assert "non ha ancora un indice" in text and "gli altri indici restano" in text
+    assert "sostituito" not in text
+    wiki = index_info.source_key("mediawiki", "https://wiki.example.com", api_path="/w/api.php")
+    assert "gli altri indici restano" in index_info.new_source_note([entry], "mediawiki", wiki, 1200, 200)
+    # il percorso non è ancora scritto, o non c'è nessun indice: niente da dire
+    assert index_info.new_source_note([entry], "local", "", 1200, 200) is None
+    assert index_info.new_source_note([], "local", key, 1200, 200) is None
+    assert not hasattr(index_info, "index_notes")
 
 
 def test_chunk_oltre_il_limite_la_riga_solo_se_sono_piu_di_zero():
@@ -431,20 +457,22 @@ def test_nell_app_dopo_un_riavvio_il_banner_dice_che_cosa_c_e(monkeypatch, tmp_p
     side = _sidebar_text(at)
     assert "Sorgente: **Vault_Finto**" in side
     assert "Indice del " in side and "chunk 200/50" in side
-    # scelgo «Obsidian Vault» e scrivo un'altra cartella: l'indice verrebbe sostituito
+    # scelgo «Obsidian Vault» e scrivo un'altra cartella: gli altri indici restano
     source = next(s for s in at.sidebar.selectbox if s.label in ("Seleziona sorgente", "Tipo sorgente"))
     source.set_value(next(o for o in source.options if "Obsidian" in o)).run()
     assert not at.exception, at.exception
     path = next(t for t in at.sidebar.text_input if t.label.startswith("Percorso"))
     path.set_value(str(tmp_path / "Altra_Cartella")).run()
-    assert "l'indice di «Vault_Finto»" in _sidebar_text(at) and "verrà sostituito" in _sidebar_text(at)
-    # la cartella dell'indice: i cursori (1200/200) sono diversi dai suoi valori, una riga lo dice
+    side = _sidebar_text(at)
+    assert "non ha ancora un indice: gli altri indici restano" in side
+    assert "verrà sostituito" not in side, "v1.17.0: indicizzare non tocca gli altri indici"
+    # la cartella dell'indice: verrà rifatto, e i cursori (1200/200) sono diversi dai suoi valori
     path = next(t for t in at.sidebar.text_input if t.label.startswith("Percorso"))
     path.set_value(str(folder)).run()
     assert not at.exception, at.exception
     side = _sidebar_text(at)
-    assert "costruito con 200/50" in side and "(1200/200) va rifatto" in side
-    assert "verrà sostituito" not in side
+    assert "«Vault_Finto» ha già un indice" in side
+    assert "verrà rifatto con chunk 1200/200 (ora è 200/50)" in side
     # lo stato del vault ricostruito dai dati dell'indice, senza reindicizzare
     assert at.session_state["vault_file_count"] == 3
     assert at.session_state["vault_last_sync"] > 0
@@ -552,7 +580,8 @@ def test_aprire_una_conversazione_di_un_altra_cartella_avvisa_e_non_reindicizza(
 
     assert calls == [], "mai un'indicizzazione partita da sola"
     notice = at.session_state["kb_conversation_notice"]
-    assert "«Altra_Cartella»" in notice and "l'indice è di «Vault_Finto»" in notice
+    assert "«Altra_Cartella», che non ha un indice" in notice
+    assert "L'indice in uso è «Vault_Finto»" in notice
     assert "non parte da sola" in notice
     assert any(notice == w.value for w in at.sidebar.warning), "l'avviso si vede nella barra laterale"
     # l'indice è rimasto quello di prima
@@ -578,7 +607,8 @@ def test_aprire_una_conversazione_senza_indice_avvisa_e_non_reindicizza(monkeypa
 
     assert calls == []
     notice = at.session_state["kb_conversation_notice"]
-    assert "«Vault_Finto»" in notice and "l'indice è vuoto" in notice
+    assert "«Vault_Finto», che non ha un indice" in notice
+    assert "non c'è nessun altro indice" in notice and "non parte da sola" in notice
     assert KnowledgeBaseManager().get_stats()["chunk_count"] == 0
 
 

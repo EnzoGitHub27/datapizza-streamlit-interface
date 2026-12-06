@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Dict, Any, List, Optional
 
 from .base import WikiAdapter
-from ..models import Document
+from ..models import Document, file_fingerprint
 
 
 class LocalFolderAdapter(WikiAdapter):
@@ -105,13 +105,7 @@ class LocalFolderAdapter(WikiAdapter):
                 from rag.vault import parse_canvas_file
                 content = parse_canvas_file(file_path)
                 if content:
-                    metadata = {
-                        "file_size": file_path.stat().st_size,
-                        "modified_at": datetime.fromtimestamp(
-                            file_path.stat().st_mtime
-                        ).isoformat(),
-                    }
-                    return Document(str(file_path), content, metadata)
+                    return Document(str(file_path), content, self._file_metadata(file_path))
                 return None
 
             if ext in [".md", ".txt"]:
@@ -124,17 +118,37 @@ class LocalFolderAdapter(WikiAdapter):
                 return None
             
             if content:
-                metadata = {
-                    "file_size": file_path.stat().st_size,
-                    "modified_at": datetime.fromtimestamp(
-                        file_path.stat().st_mtime
-                    ).isoformat(),
-                }
-                return Document(str(file_path), content, metadata)
+                return Document(str(file_path), content, self._file_metadata(file_path))
         except Exception as e:
             print(f"⚠️ Errore lettura {file_path}: {e}")
         
         return None
+
+    def _file_metadata(self, file_path: Path) -> Dict[str, Any]:
+        """
+        I dati del file. v1.17.0 — oltre a dimensione e data: il percorso
+        relativo alla sorgente (spostando la cartella non cambia), la data di
+        modifica in nanosecondi (per confrontarla senza arrotondamenti) e
+        l'impronta del contenuto. Finiscono in ogni chunk del file.
+        """
+        stat = file_path.stat()
+        metadata = {
+            "file_size": stat.st_size,
+            "modified_at": datetime.fromtimestamp(stat.st_mtime).isoformat(),
+            # in nanosecondi interi: un numero con la virgola non torna
+            # identico da ChromaDB (provato: 1796577182.6315541 → …631554)
+            "file_mtime_ns": stat.st_mtime_ns,
+            "file_hash": file_fingerprint(file_path),
+        }
+        try:
+            root = Path(self.folder_path).expanduser().resolve()
+            metadata["rel_path"] = file_path.resolve().relative_to(root).as_posix()
+        except (OSError, ValueError):
+            try:
+                metadata["rel_path"] = file_path.relative_to(self.folder_path).as_posix()
+            except ValueError:
+                metadata["rel_path"] = file_path.name
+        return metadata
     
     def _load_text_file(self, file_path: Path) -> str:
         """
