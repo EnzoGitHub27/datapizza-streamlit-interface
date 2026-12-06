@@ -9,6 +9,34 @@ e il progetto aderisce a [Semantic Versioning](https://semver.org/lang/it/).
 ## [Unreleased]
 
 ---
+## [1.16.3] — 2026-12-06
+
+L'indice della Knowledge Base che si vede (giro 11). L'indice ChromaDB restava già su disco fra un avvio e l'altro, ma l'Interface non lo faceva capire e lo rifaceva senza motivo: al talk del 5 dicembre, con «0 documenti» nel banner, si è premuto «Indicizza» e in sala sono passati 45 secondi. In questa versione **non cambia come si costruisce l'indice** (si rifà sempre tutto, e la raccolta è una sola): lo si rende visibile e non lo si butta via.
+
+### Corretto
+- **Il contatore dei documenti dopo un riavvio**. Il banner diceva «0 documenti | 229 chunks»: i chunk si contavano dal disco, i documenti da una lista in memoria, vuota a ogni avvio. Ora il numero dei documenti è registrato con l'indice (`rag/manager.py`: `get_stats`), e dopo un riavvio è quello giusto senza premere niente
+- **Aprire una conversazione salvata non reindicizza più** (`ui/sidebar/conversations.py`). Fino alla 1.16.2, se la conversazione aveva la KB accesa su una cartella o un vault, all'apertura l'indice veniva svuotato e rifatto da solo: 34 secondi per le 80 note di Ferrolago, più di un'ora per un vault grande, e l'indice di un'altra sorgente spariva senza avviso. Ora: se l'indice su disco è della stessa cartella si usa com'è; se è di un'altra cartella, o è vuoto, un avviso nella barra laterale lo dice e il pulsante «Indicizza» resta a te. Non c'è più la conferma per le KB «pesanti» (≥ 50 file): non c'è più niente da aspettare
+- **La barra dell'indicizzazione avanza**. Restava ferma all'80% per tutto il tempo degli embedding, perché i chunk andavano a ChromaDB in blocchi da 500. Ora gli embedding si calcolano a blocchi da 32 e la barra avanza a ogni blocco, con i chunk fatti e il tempo che manca («🧮 Embedding: 128/392 chunk · mancano ~31s»). I chunk si ordinano per lunghezza, così il blocco piccolo non costa di più: ho misurato su Ferrolago a 1200/200, tre giri a macchina fredda sul mio portatile (06/12/2026), 37,2 · 37,7 · 37,3 s con i blocchi da 32 contro 37,3 · 37,5 · 37,1 s con il blocco unico
+- **La stima del tempo prima di indicizzare una cartella o un vault** si fa dai chunk e non più dai file (1,1 secondi a file sbagliava sulle note lunghe): chunk × secondi a chunk, tarati sull'ultima indicizzazione registrata su quella macchina, oppure 0,15 s a chunk pieno la prima volta. Le wiki restano come prima
+- Un'indicizzazione che si interrompe a metà restituisce errore («❌ Errore indicizzazione») invece di «completata»
+
+### Cambiato
+- **I chunk predefiniti: 1200 caratteri con sovrapposizione 200** (erano 1000/200). **Il cursore della dimensione va da 400 a 1600** (era 200–3000), **quello della sovrapposizione da 0 a 400** (era 0–500). Il motivo: l'embedder `multilingual-e5-small` legge al massimo 512 token per chunk, circa 1.500–1.800 caratteri in italiano; quello che viene dopo non entra nella ricerca. Ho misurato su due vault (06/12/2026): fino a 1200 nessun chunk supera il limite, a 1500 il 4–5%, a 2000 il 33–39%, a 3000 il 51–79%
+- **Gli indici già fatti continuano a funzionare; per usare i valori nuovi vanno rifatti.** Una conversazione salvata o un indice con valori fuori dall'intervallo nuovo (per esempio 2000) non dà errore: i cursori si fermano al limite, e una riga dice con che cosa è fatto l'indice
+- **«Documenti per query» arriva a 15** (era 10; il predefinito resta 5): con chunk più corti ne servono di più per dare al modello la stessa quantità di testo (12 chunk da 1200 sono circa come 8 da 2000)
+- Versione 1.16.3 (`config/constants.py`, `pyproject.toml`); il banner «✨ Novità» presenta l'indice che si vede
+
+### Aggiunto
+- **Il banner dice che cosa c'è nell'indice**: «📚 Knowledge Base ATTIVA · Ferrolago_Brain · 80 documenti | 229 chunks · indice del 05/12 16:38 · chunk 2000/200». Nelle statistiche della barra laterale: la sorgente (il percorso intero nell'aiuto), la data dell'indice e i parametri dei chunk
+- **I dati dell'indice, scritti con l'indice** (`rag/index_info.py`, `rag/vector_store.py`: `set_index_info`, `get_index_info`): sorgente, tipo, documenti, chunk, dimensione e sovrapposizione, data e ora, chunk oltre il limite, secondi impiegati. Stanno nei metadati della raccolta di ChromaDB: se la raccolta si svuota o si ricrea spariscono con lei, e non possono restare vecchi. Per un indice costruito prima della 1.16.3 il numero dei documenti si ricava una volta dai chunk, e sorgente, data e parametri si mostrano come «non registrato»
+- **Due righe prima del pulsante «Indicizza»**: se la sorgente scelta non è quella dell'indice, «l'indice di «X» (N documenti | M chunks) verrà sostituito»; se è la stessa ma i cursori sono cambiati, «l'indice è stato costruito con 2000/200: per usare i valori nuovi va rifatto»
+- **Il conto dei chunk oltre il limite dell'embedder**, dopo ogni indicizzazione, con il tokenizer del modello già caricato; il limite si legge dal modello. Nelle statistiche, solo se sono più di zero: «75 chunk su 229 superano il limite dell'embedder: la loro coda non entra nella ricerca». Il conto costa 0,06 secondi su 392 chunk
+- Test: `test_kb_index_visible` (21 test); i test non aprono più `knowledge_base/vectorstore` della repo (`tests/conftest.py`)
+
+### Documentazione
+- Manuale (intestazione, Cap. 9.1, 9.2, 9.4, 11.1, 14.1, 14.2, 14.3, 14.4, 18.2, Appendice A, B e C) e README
+
+---
 ## [1.16.2] — 2026-11-10
 
 Il ragionamento del modello (giro 10). Con `qwen3.6:35b-a3b` sull'Ollama della DGX le risposte tardavano 30–40 secondi perché il modello ragiona prima di rispondere, e l'Interface non aveva modo di spegnerlo.

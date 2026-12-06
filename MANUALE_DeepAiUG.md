@@ -5,13 +5,13 @@
 | | |
 |---|---|
 | **Prodotto** | DeepAiUG Chat 🧠 |
-| **Versione documentata** | v1.16.2 |
-| **Data manuale** | 2026-11-10 |
+| **Versione documentata** | v1.16.3 |
+| **Data manuale** | 2026-12-06 |
 | **Repository** | https://github.com/EnzoGitHub27/datapizza-streamlit-interface |
 | **Licenza** | MIT |
 | **Autore progetto** | Vincenzo Iodice (EnzoGitHub27) — community DeepAiUG |
 
-> Questo manuale è stato scritto e rivisto contro il codice della versione 1.16.0, l'8 novembre 2026, aggiornato lo stesso giorno per la 1.16.1 (le sette correzioni di sicurezza e dati: Cap. 9.3, 13, 14, 15, 16, 18, 20, 21 e Appendice B) e il 10 novembre 2026 per la 1.16.2 (il ragionamento del modello: Cap. 12.2, 12.4, 13.2, Appendice A e B). Documenta esclusivamente le funzionalità effettivamente presenti nella versione 1.16.2; le funzionalità pianificate per v2.0.0 (Semantic Layer, Knowledge Graph, Docker, API REST, journaling riflessivo) **non** sono trattate perché non ancora implementate.
+> Questo manuale è stato scritto e rivisto contro il codice della versione 1.16.0, l'8 novembre 2026, aggiornato lo stesso giorno per la 1.16.1 (le sette correzioni di sicurezza e dati: Cap. 9.3, 13, 14, 15, 16, 18, 20, 21 e Appendice B) il 10 novembre 2026 per la 1.16.2 (il ragionamento del modello: Cap. 12.2, 12.4, 13.2, Appendice A e B) e il 6 dicembre 2026 per la 1.16.3 (l'indice della Knowledge Base che si vede: Cap. 9, 14, 18.2, Appendice A, B e C). Documenta esclusivamente le funzionalità effettivamente presenti nella versione 1.16.3; le funzionalità pianificate per v2.0.0 (Semantic Layer, Knowledge Graph, Docker, API REST, journaling riflessivo) **non** sono trattate perché non ancora implementate.
 
 ---
 
@@ -445,11 +445,15 @@ Riferimento tecnico per il sistemista; l'uso dal punto di vista dell'utente è n
 
 L'orchestrazione è in `rag/manager.py` (`KnowledgeBaseManager`). Ogni indicizzazione **svuota e ricostruisce** l'unica collection della KB documentale: una sorgente nuova **sostituisce** la precedente (non si possono combinare, per esempio, una wiki e un vault) e non esiste aggiornamento incrementale.
 
+L'indice **resta su disco** fra un avvio e l'altro: non va rifatto a ogni avvio. Dalla 1.16.3, a ogni indicizzazione riuscita si registra con l'indice di che cosa è fatto: sorgente (il percorso della cartella o l'indirizzo della wiki), tipo, numero dei documenti e dei chunk, dimensione e sovrapposizione dei chunk, data e ora, chunk oltre il limite dell'embedder, secondi impiegati (`rag/index_info.py`). Questi dati stanno nei **metadati della collection** di ChromaDB (chiavi `index_…`), non in un file a parte: se la collection si svuota o si ricrea spariscono con lei, e non possono restare vecchi. Il banner e le statistiche li leggono da lì (Cap. 14.1 e 14.4), senza rileggere i chunk. Per un indice costruito prima della 1.16.3 il numero dei documenti si ricava una volta dai chunk (i `source` distinti) e si registra; sorgente, data e parametri restano «non registrato» fino alla prossima indicizzazione.
+
 ## 9.2 Chunking
 
-- Unità: **caratteri** (non token). Default: **chunk 1000, overlap 200** (regolabili da UI: 200–3000 a passi di 100 / 0–500 a passi di 50).
+- Unità: **caratteri** (non token). Default: **chunk 1200, overlap 200** (regolabili da UI: 400–1600 a passi di 100 / 0–400 a passi di 50). Fino alla 1.16.2: 1000/200, cursori 200–3000 e 0–500.
+- **Perché 1200 e perché il cursore si ferma a 1600.** L'embedder `multilingual-e5-small` legge al massimo **512 token** per chunk, circa 1.500–1.800 caratteri in italiano: quello che viene dopo non entra nel vettore, quindi nemmeno nella ricerca (il testo intero del chunk resta nell'indice e arriva al modello quando il chunk viene trovato). Ho misurato con il tokenizer del modello su due vault, sul mio portatile, il 06/12/2026 (un vault di 80 note e 3.000 chunk a caso di uno da 2.900 note): a 800, 1000 e 1200 caratteri nessun chunk supera il limite; a 1500 il 4–5%; a 2000 il 33–39%; a 3000 il 51–79%. Dopo ogni indicizzazione l'Interface conta i chunk oltre il limite (lo legge dal modello) e lo dice nelle statistiche (Cap. 14.4).
+- Un valore salvato fuori dall'intervallo nuovo (una conversazione o un indice fatti con 2000) non dà errore: il cursore si ferma al limite, e una riga sotto dice con che cosa è fatto l'indice (Cap. 14.3).
 - Split gerarchico sui separatori in ordine di priorità: intestazioni Markdown (`\n## `, `\n### `), sezioni (`\n\n\n`), paragrafi (`\n\n`), righe, frasi (`. `, `! `, `? `, `; `), virgole, spazi. I chunk non vengono mai tagliati prima di 1/3 della dimensione target.
-- ⚠️ Gli slider permettono un overlap uguale o maggiore della dimensione del chunk (es. chunk 200, overlap 500): in quel caso i chunk diventano moltissimi e quasi identici. Tieni l'overlap ben sotto la dimensione del chunk.
+- ⚠️ Gli slider permettono un overlap uguale alla dimensione del chunk (chunk 400, overlap 400): in quel caso i chunk diventano moltissimi e quasi identici. Tieni l'overlap ben sotto la dimensione del chunk.
 - La **KB Chat** ha un suo chunker fisso (1000/200, separatori: turni della conversazione, paragrafi, righe, frasi, spazi), non regolabile dalla UI.
 
 ## 9.3 Embedding
@@ -464,8 +468,9 @@ L'orchestrazione è in `rag/manager.py` (`KnowledgeBaseManager`). Ogni indicizza
 ## 9.4 Vector store e retrieval
 
 - **ChromaDB persistente** su disco (vedi Cap. 8); fallback in memoria con ricerca keyword se ChromaDB non è installato.
-- Indicizzazione in batch da **500** chunk.
-- Retrieval: **top-k = 5** di default (regolabile 1–10 da UI, slider visibile solo con la KB documentale attiva e indicizzata). **Non esistono soglie di similarità né reranker**: vengono restituiti sempre i k risultati più vicini.
+- Indicizzazione a blocchi da **32** chunk (dalla 1.16.3; prima 500): gli embedding di un blocco si calcolano e si scrivono in ChromaDB, e la barra avanza. I chunk si ordinano dal più lungo al più corto, così in un blocco stanno chunk di lunghezza simile e il blocco piccolo non costa di più: ho misurato su un vault di 80 note (392 chunk a 1200/200), tre giri a macchina fredda sul mio portatile (i7, CPU), il 06/12/2026: 37,2 · 37,7 · 37,3 s con i blocchi da 32, contro 37,3 · 37,5 · 37,1 s con il blocco unico. Circa 0,1 secondi a chunk a 1200 caratteri, 0,13–0,15 a 2000; a macchina calda di più.
+- Se la scrittura si interrompe a metà, l'indicizzazione restituisce errore e i dati dell'indice non si registrano.
+- Retrieval: **top-k = 5** di default (regolabile 1–15 da UI, dalla 1.16.3; prima 1–10; slider visibile solo con la KB documentale attiva e indicizzata). **Non esistono soglie di similarità né reranker**: vengono restituiti sempre i k risultati più vicini.
 - KB Chat: stesso top-k, retrieval con **boost per rilevanza** (distanza divisa per 1.0/1.15/1.30 per rilevanza bassa/media/alta). Senza filtro si prendono i k risultati più vicini e il boost li **riordina** soltanto; con il **filtro per tipo** si prendono 3×k risultati e si filtrano dopo, quindi possono uscirne meno di k (anche nessuno).
 
 ## 9.5 Client LLM e scoperta modelli
@@ -510,8 +515,8 @@ L'app è pensata per **uso mono-utente locale**. Non ha login: "utente" è chiun
 All'apertura del browser (di norma `http://localhost:8501`) trovi:
 
 - **Tema "Matrix"**: sfondo verde scurissimo, testo verde-teal, titoli con effetto glitch e, se abilitata, la "pioggia" di caratteri in sottofondo (personalizzabile o disattivabile dal sistemista via `branding.yaml`).
-- **Titolo dinamico** che indica il backend attivo: `🧠 DeepAiUG Chat → Ollama 1.16.2` (locale), `→ Remote` o `→ {provider}` (cloud). Dalla 1.16.0, se il testo va «fuori casa» il titolo aggiunge « ☁️»: `→ OpenAI ☁️`, `→ Remote esterno ☁️` per un Remote host su Internet, `→ Ollama ☁️` per un Base URL locale che punta fuori.
-- **Banner novità** («✨ **Novità 1.16.2**: …») con le note della versione; con la Knowledge Base attiva al suo posto c'è il banner della KB (Cap. 14.1).
+- **Titolo dinamico** che indica il backend attivo: `🧠 DeepAiUG Chat → Ollama 1.16.3` (locale), `→ Remote` o `→ {provider}` (cloud). Dalla 1.16.0, se il testo va «fuori casa» il titolo aggiunge « ☁️»: `→ OpenAI ☁️`, `→ Remote esterno ☁️` per un Remote host su Internet, `→ Ollama ☁️` per un Base URL locale che punta fuori.
+- **Banner novità** («✨ **Novità 1.16.3**: …») con le note della versione; con la Knowledge Base attiva al suo posto c'è il banner della KB (Cap. 14.1).
 - **Indicatore di connessione** — dalla v1.15.2 per Local/Remote riflette la **destinazione reale** dell'URL (Cap. 20.0), non l'etichetta della modalità:
   - `🔒 Rete fidata - i dati restano nella tua rete ({host})` (verde: loopback, LAN, Tailscale)
   - `⚠️ Host esterno - i dati escono dalla tua rete verso {host}` (giallo: IP pubblico)
@@ -663,7 +668,7 @@ Spunta **"🔍 Usa Knowledge Base"**. Comparirà:
 In tutti i casi «fuori casa» la sidebar riporta la connessione su «Local (Ollama)» (Cap. 20.1 e 21.4).
 
 Nell'area principale:
-- KB attiva e indicizzata: `📚 Knowledge Base ATTIVA - N documenti | N chunks`;
+- KB attiva e indicizzata, dalla 1.16.3 con quello che c'è nell'indice: `📚 Knowledge Base ATTIVA · Ferrolago_Brain · 80 documenti | 229 chunks · indice del 05/12 16:38 · chunk 2000/200` (il nome della cartella o l'host della wiki, documenti e chunk, la data dell'indice, dimensione e sovrapposizione dei chunk). **Lo dice anche dopo un riavvio**: l'indice resta su disco e non va rifatto. Per un indice costruito prima della 1.16.3: `sorgente non registrata · N documenti | N chunks · data dell'indice: non registrato · chunk: non registrato`;
 - KB attiva ma vuota: `📚 Knowledge Base attivata ma non indicizzata. Configura una cartella nella sidebar.`;
 - a chat vuota: `👋 Knowledge Base attiva! Fai una domanda sui tuoi documenti.`
 
@@ -684,7 +689,7 @@ Il menu dipende da `mode` in `wiki_sources.yaml` (Cap. 6.5):
 | Vault LogSeq | `.md` | i file `.org` vengono contati ma **non** letti |
 | Export Notion | `.md` | riconosciuto dai file `_index*.csv` |
 
-**Le cartelle da ignorare dei vault** (`.obsidian`, `templates`, `.trash`, `.archive` per Obsidian; `logseq/bak`, `logseq/version-files` per LogSeq) dalla 1.16.1 valgono anche per l'**indicizzazione**, non solo per il conteggio, e da qualunque strada si indicizzi il vault (menu dei vault, «Percorso cartella», ricarica di una conversazione). Il nome si confronta con le cartelle **dentro** il vault: `templates` toglie `vault/templates/` e `vault/progetti/templates/`, non un vault che sta a sua volta in una cartella chiamata `templates`, né `miei_templates/`.
+**Le cartelle da ignorare dei vault** (`.obsidian`, `templates`, `.trash`, `.archive` per Obsidian; `logseq/bak`, `logseq/version-files` per LogSeq) dalla 1.16.1 valgono anche per l'**indicizzazione**, non solo per il conteggio, e da qualunque strada si indicizzi il vault (menu dei vault, «Percorso cartella»). Il nome si confronta con le cartelle **dentro** il vault: `templates` toglie `vault/templates/` e `vault/progetti/templates/`, non un vault che sta a sua volta in una cartella chiamata `templates`, né `miei_templates/`.
 
 ⚠️ **Se avevi già indicizzato un vault con la 1.16.0 o prima**, l'indice contiene ancora i file di quelle cartelle: **re-indicizzalo** (🔄 Indicizza Vault …) per toglierli. Ogni indicizzazione ricostruisce l'indice da zero (14.3).
 
@@ -695,19 +700,23 @@ Nel campo **"Percorso cartella"** della Cartella Locale il tipo viene **riconosc
 ## 14.3 Indicizzazione
 
 1. Configura la sorgente (percorso o URL).
-2. (Facoltativo) Regola i **⚙️ Parametri Chunking**: dimensione chunk 200–3000 caratteri (default 1000, passi di 100), overlap 0–500 (default 200, passi di 50). Tieni l'overlap sotto la dimensione del chunk (Cap. 9.2).
+2. (Facoltativo) Regola i **⚙️ Parametri Chunking**: dimensione chunk 400–1600 caratteri (default 1200, passi di 100), overlap 0–400 (default 200, passi di 50). Tieni l'overlap sotto la dimensione del chunk. Il perché di questi valori è nel Cap. 9.2: oltre i 1.500–1.800 caratteri l'embedder smette di leggere, e la coda del chunk non entra nella ricerca.
+   Sotto i parametri, dalla 1.16.3, una riga confronta quello che stai per fare con l'indice che c'è già: «⚠️ La sorgente scelta qui non è quella dell'indice: indicizzandola, l'indice di «Ferrolago_Brain» (80 documenti | 229 chunks) verrà sostituito (la Knowledge Base tiene un indice solo).» se la sorgente è un'altra; «ℹ️ L'indice è stato costruito con 2000/200: per usare i valori nuovi (1200/200) va rifatto.» se la sorgente è la stessa ma i cursori sono cambiati. Se non devi cambiare sorgente né valori, **non serve indicizzare di nuovo**.
 3. Premi il bottone di indicizzazione: **🔄 Indicizza Documenti** (cartella), **🔄 Indicizza Vault Obsidian** / **🔄 Indicizza Vault LogSeq** / **🔄 Indicizza Export Notion**, **🔄 Sincronizza Wiki** / **🔄 Sincronizza DokuWiki** (modalità custom) o **🔄 Sincronizza** (sorgenti del YAML).
-4. Subito dopo il clic compare il **banner di stima** (numero di file/pagine e tempo previsto in base al modello di embedding, con «💡 CPU al 100% durante l'embedding — è normale, non chiudere l'app»; per una wiki senza limite di pagine «⚠️ **Numero pagine non limitato** — durata variabile»), poi la barra di avanzamento («🔄 Avvio sincronizzazione...») fino a "✅ Indicizzazione completata!" (o «❌ Errore indicizzazione»; se il modello degli embedding non si carica, il messaggio «🧮 … non si carica …» seguito da «Indicizzazione non fatta.», e l'indice di prima resta com'è: Cap. 9.3).
+4. Subito dopo il clic compare il **banner di stima**. Per una cartella o un vault, dalla 1.16.3, la stima si fa dai chunk: «📁 **80 documenti**, **392 chunk** da indicizzare ⏱️ Tempo stimato: **~44s**», con «💡 CPU al 100% durante l'embedding — è normale, non chiudere l'app». Il tempo è chunk × secondi a chunk: i secondi a chunk sono quelli dell'ultima indicizzazione fatta su quella macchina, se c'è, altrimenti 0,15 s per un chunk pieno con `multilingual-e5-small`. Per una wiki la stima resta dalle pagine (senza limite di pagine: «⚠️ **Numero pagine non limitato** — durata variabile»).
+5. La **barra di avanzamento** avanza a ogni blocco di 32 chunk, con i chunk fatti e il tempo che manca: «🧮 Embedding: 128/392 chunk · mancano ~31s». Alla fine la pagina si aggiorna e in cima al pannello compare «✅ Indicizzazione completata: 80 documenti | 392 chunks in 53s» (o «❌ Errore indicizzazione»; se il modello degli embedding non si carica, il messaggio «🧮 … non si carica …» seguito da «Indicizzazione non fatta.», e l'indice di prima resta com'è: Cap. 9.3).
 
-Ogni indicizzazione ricostruisce da zero l'intera Knowledge Base: indicizzare una sorgente nuova **sostituisce** quella precedente (una sola sorgente attiva alla volta). Per le wiki già configurate viene mostrata la data dell'ultimo sync e il numero di pagine; dopo una cartella o un vault compare il riquadro «🟣 **Vault Obsidian attivo**» (o «📁 Cartella attivo») con l'ultima sync e il numero di file.
+Ogni indicizzazione ricostruisce da zero l'intera Knowledge Base: indicizzare una sorgente nuova **sostituisce** quella precedente (una sola sorgente attiva alla volta), e dalla 1.16.3 una riga lo dice prima del pulsante (punto 2). **L'indice resta su disco**: dopo un riavvio la Knowledge Base è già pronta, basta spuntare «🔍 Usa Knowledge Base». Si indicizza di nuovo solo quando i documenti sono cambiati, o per cambiare sorgente o parametri. Per le wiki già configurate viene mostrata la data dell'ultimo sync e il numero di pagine; dopo una cartella o un vault compare il riquadro «🟣 **Vault Obsidian attivo**» (o «📁 Cartella attivo») con l'ultima sync e il numero di file, ricostruito dai dati dell'indice anche dopo un riavvio.
+
+Quanto dura: quasi tutto il tempo è nel calcolo degli embedding, che gira sulla CPU. Ho misurato sul mio portatile (i7, senza GPU utilizzabile), il 06/12/2026, un vault di 80 note: 37 secondi a 1200/200 (392 chunk) a macchina fredda, 53 secondi dentro l'app a macchina calda; leggere e tagliare le note costa meno di un decimo di secondo. Per un vault di 2.900 note (circa 49.600 chunk a 1200/200) la stima è fra un'ora e venti e due ore: è una stima, non una misura.
 
 ## 14.4 Statistiche e parametri di ricerca
 
-La sezione **📊 Statistiche** mostra: «📄 Documenti» e «📦 Chunks», «🕐 Ultimo update», il tipo di storage («💾 Storage: ChromaDB (persistente)» oppure «⚠️ Storage: Memoria (temporaneo)») e il modello di embedding («🌍 Embedding: `multilingual-e5-small`»; con un indice creato prima della 1.15.0 «⚠️ Embedding: legacy (pre-1.15.0) — re-indicizza per usare e5»). Senza indice: «💡 Configura una sorgente e sincronizza per iniziare».
+La sezione **📊 Statistiche** mostra: «📄 Documenti» e «📦 Chunks»; dalla 1.16.3 «📁 Sorgente: **Ferrolago_Brain**» (il percorso intero è nell'aiuto, il «?» accanto) e «🕐 Indice del 05/12 16:38 · chunk 2000/200»; se ce ne sono, «✂️ 75 chunk su 229 superano il limite dell'embedder: la loro coda non entra nella ricerca» (Cap. 9.2: con chunk da 1200 caratteri non succede); poi il tipo di storage («💾 Storage: ChromaDB (persistente)» oppure «⚠️ Storage: Memoria (temporaneo)») e il modello di embedding («🌍 Embedding: `multilingual-e5-small`»; con un indice creato prima della 1.15.0 «⚠️ Embedding: legacy (pre-1.15.0) — re-indicizza per usare e5»). Senza indice: «💡 Configura una sorgente e sincronizza per iniziare».
 
-ℹ️ Il numero di documenti è tenuto solo in memoria: dopo un riavvio dell'app, con l'indice ancora su disco, può comparire «0 documenti» accanto ai chunk giusti.
+ℹ️ Fino alla 1.16.2 il numero di documenti era tenuto solo in memoria: dopo un riavvio dell'app, con l'indice ancora su disco, compariva «0 documenti» accanto ai chunk giusti, e sembrava che l'indice fosse perso. Dalla 1.16.3 il numero è registrato con l'indice. Per un indice costruito prima, sorgente, data e parametri si leggono come «non registrato»: l'indice funziona lo stesso, e alla prossima indicizzazione ci saranno.
 
-In **⚙️ Parametri RAG** lo slider **"Documenti per query"** (1–10, default 5) decide quanti passaggi vengono recuperati per ogni domanda, dalla KB documentale e dalla KB Chat. Durante l'invio compaiono «🔍 Ricerca documenti rilevanti...» e «📎 Trovati N documenti KB».
+In **⚙️ Parametri RAG** lo slider **"Documenti per query"** (1–15, default 5; fino alla 1.16.2 arrivava a 10) decide quanti passaggi vengono recuperati per ogni domanda, dalla KB documentale e dalla KB Chat. Con chunk più corti ne servono di più per dare al modello la stessa quantità di testo: 12 chunk da 1200 caratteri sono circa come 8 da 2000. Durante l'invio compaiono «🔍 Ricerca documenti rilevanti...» e «📎 Trovati N documenti KB».
 
 ---
 
@@ -844,8 +853,9 @@ Due conversazioni possono avere la stessa voce nel menu (stessa data, stesso mod
 
 Selezionata la conversazione, premi **📂 Carica**:
 - se sei **fuori casa** (cloud, o dalla 1.16.0 un Remote host su Internet) e la chat contiene dati locali, il caricamento è **bloccato** per privacy («… Questa conversazione contiene dati locali (…). Non può essere caricata con un provider cloud…»); vale anche per una chat con fonti dalla KB Chat, che però non ha l'icona 🔒;
-- se la chat usava una KB locale "pesante" (**≥ 50 file**) viene chiesta conferma, con il numero di file e «⏱️ Ri-indicizzazione stimata» (**✅ Procedi** / **❌ Annulla**);
-- al caricamento vengono ripristinati messaggi, contatori, impostazioni KB, storico socratico e metadati (la mappa sessione, il conteggio delle domande e i pannelli socratici ripartono da zero), e, se la chat usava una **cartella locale o un vault** ancora presente, la Knowledge Base viene **ri-indicizzata automaticamente** con barra di avanzamento. Per le **wiki** viene solo riattivata la KB con l'indice già presente, che può essere di un'altra sorgente: in quel caso risincronizza la wiki a mano.
+- al caricamento vengono ripristinati messaggi, contatori, impostazioni KB, storico socratico e metadati (la mappa sessione, il conteggio delle domande e i pannelli socratici ripartono da zero);
+- **la Knowledge Base non viene più ri-indicizzata** (dalla 1.16.3). Se la chat usava una cartella locale o un vault e l'indice su disco è di quella cartella, si usa com'è: l'apertura è immediata. Se l'indice è di un'altra sorgente, o è vuoto, nel pannello della Knowledge Base compare un avviso, per esempio «⚠️ Questa conversazione usava la cartella «A», ma l'indice è di «B» (80 documenti | 229 chunks): le risposte cercano lì. Per usare «A» indicizzala con il pulsante qui sotto: non parte da sola.» L'avviso resta finché non indicizzi, non apri un'altra conversazione o non premi «🔄 Nuova». Fino alla 1.16.2 l'indice veniva svuotato e rifatto da solo a ogni apertura (con una conferma sopra i 50 file): più di mezzo minuto per 80 note, più di un'ora per un vault grande, e l'indice di un'altra sorgente spariva senza avviso;
+- se la conversazione era stata salvata con chunk fuori dall'intervallo di oggi (per esempio 2000), i cursori si fermano al limite (1600): non dà errore. Per le **wiki** viene riattivata la KB con l'indice già presente: il banner dice di quale sorgente è.
 
 **🗑️ Elimina** chiede conferma («🗑️ Eliminare definitivamente questa conversazione?», con «Verrà tolta anche dalla KB Chat.» se ne faceva parte; **✅ Elimina** / **❌ Annulla**) e poi cancella definitivamente la conversazione dal disco. Dalla **v1.15.4** toglie anche i suoi pezzi dalla **KB Chat**; se la KB Chat non risponde lo dice («⚠️ Conversazione eliminata, ma la KB Chat non ha risposto…») e basta «🔄 Aggiorna KB Chat». ⚠️ Se elimini la conversazione **aperta**, i messaggi restano sullo schermo e l'Auto-save la ricrea al messaggio successivo: dopo l'eliminazione premi «🔄 Nuova». Per le chat eliminate con versioni precedenti, «🔄 Aggiorna KB Chat» toglie ora dalla KB Chat i pezzi delle chat che non esistono più o non sono più incluse.
 
@@ -1070,17 +1080,18 @@ Dalla prova dal vivo (06/11/2026, rizzo-pii vero e OpenAI):
 | Temperature | 0.7 (0.0–2.0) | Sì |
 | Max messaggi in contesto | 50 (10–100) | Sì |
 | Ragionamento del modello | Spento (Spento, Basso, Medio, Alto); solo Local e Remote host | Sì |
-| Chunk size RAG | 1000 caratteri (200–3000, passi di 100) | Sì |
-| Chunk overlap RAG | 200 caratteri (0–500, passi di 50) | Sì |
+| Chunk size RAG | 1200 caratteri (400–1600, passi di 100); fino alla 1.16.2: 1000 (200–3000) | Sì |
+| Chunk overlap RAG | 200 caratteri (0–400, passi di 50); fino alla 1.16.2: 0–500 | Sì |
 | Chunk KB Chat | 1000 / overlap 200 | No |
-| Documenti per query (top-k) | 5 (1–10) | Sì |
+| Documenti per query (top-k) | 5 (1–15); fino alla 1.16.2: 1–10 | Sì |
+| Lunghezza massima letta dall'embedder | 512 token per chunk con `multilingual-e5-small` (letta dal modello) | No |
 | Modello embedding | `intfloat/multilingual-e5-small` (384 dim) | Solo via env `DEEPAIUG_EMBEDDING_MODEL` |
 | Boost rilevanza KB Chat | 1.0 / 1.15 / 1.30 | Indiretto (livello di rilevanza) |
 | Soglia nudge Mappa Sessione | 5 domande | No |
 | Visibilità mappa (modalità progressiva) | dopo 4 domande | No |
 | Minimo domande per generare la mappa | 2 | No |
-| Conferma caricamento KB "pesante" | ≥ 50 file | No |
-| Batch indicizzazione ChromaDB | 500 chunk | No |
+| Blocco di embedding e scrittura in ChromaDB | 32 chunk (dalla 1.16.3; prima 500) | No |
+| Stima prima di indicizzare una cartella | chunk × secondi a chunk (dall'ultima indicizzazione, o 0,15 s per un chunk pieno) | No |
 | Timeout `ollama list` / `/api/tags` | 5 s / 10 s (il `connection_timeout` di `remote_servers.yaml` non ha effetto) | No |
 | Pausa tra richieste wiki | 0,5 s | Sì (YAML) |
 | Timeout / batch wiki | 30 s / 50 | Sì (YAML) |
@@ -1105,7 +1116,11 @@ Dalla prova dal vivo (06/11/2026, rizzo-pii vero e OpenAI):
 | "⚠️ Storage: Memoria (temporaneo)" | ChromaDB non installato | Installare `chromadb`; senza, l'indice si perde alla chiusura |
 | KB documentale e KB Chat svuotate senza aggiornamenti | Nella 1.16.0: il modello e5 non si era caricato e il fallback cambiava il tag (corretto nella 1.16.1, Cap. 9.3) | Re-indicizzare le sorgenti e premere 🔄 Aggiorna KB Chat |
 | Nella KB ci sono file di `.obsidian/`, `templates/`, `.trash/`, `logseq/bak/` | Indice creato con la 1.16.0 o prima, quando le esclusioni valevano solo per il conteggio | Re-indicizzare il vault (Cap. 14.2) |
-| «0 documenti» nel banner KB dopo un riavvio, con i chunk giusti | Il numero di documenti è tenuto in memoria | Solo estetico: l'indice c'è; re-indicizzare per riavere il numero |
+| «0 documenti» nel banner KB dopo un riavvio, con i chunk giusti | Versione 1.16.2 o precedente: il numero di documenti era tenuto in memoria | L'indice c'è e funziona: non serve re-indicizzare. Dalla 1.16.3 il numero è giusto anche dopo un riavvio |
+| Nel banner «sorgente non registrata», «data dell'indice: non registrato» | Indice costruito prima della 1.16.3 | Funziona lo stesso; alla prossima indicizzazione i dati ci saranno |
+| «✂️ N chunk su M superano il limite dell'embedder» | Indice fatto con chunk lunghi (per esempio 2000): la coda di quei chunk non entra nella ricerca | Re-indicizzare con chunk da 1200 (il predefinito) |
+| Aprendo una conversazione: «⚠️ Questa conversazione usava la cartella «A», ma l'indice è di «B»…» | La Knowledge Base tiene un indice solo, e ora è di un'altra sorgente | Le risposte cercano in «B». Per usare «A», indicizzala con il pulsante: non parte da sola |
+| La barra laterale dice «l'indice di «X» verrà sostituito» | La sorgente scelta nel menu non è quella dell'indice | È un avviso, non un errore: finché non premi il pulsante l'indice resta com'è |
 | Chunk enormemente numerosi, indicizzazione lunghissima | Overlap uguale o maggiore della dimensione del chunk | Tenere l'overlap sotto la dimensione del chunk (Cap. 9.2) |
 | CPU al 100% durante l'indicizzazione | Normale: embedding in CPU | Attendere; non chiudere l'app |
 | Le immagini allegate vengono ignorate | Modello con un nome non riconosciuto come Vision (anche `llama3.2-vision`, `qwen2.5vl`, `gemma3`) o destinazione fuori casa | Usare un modello vision con nome riconosciuto (llava, moondream, granite3-vision…) in casa (Cap. 13.1) |
@@ -1132,7 +1147,7 @@ Dalla prova dal vivo (06/11/2026, rizzo-pii vero e OpenAI):
 |---|---|
 | **Ollama** | Runtime open source per eseguire LLM in locale; espone un'API compatibile OpenAI sulla porta 11434 |
 | **RAG** (Retrieval-Augmented Generation) | Tecnica che recupera passaggi pertinenti dai tuoi documenti e li fornisce al modello come contesto |
-| **Chunk** | Frammento di documento (qui: ~1000 caratteri) indicizzato singolarmente |
+| **Chunk** | Frammento di documento (qui: ~1200 caratteri) indicizzato singolarmente |
 | **Embedding** | Rappresentazione numerica del testo che consente la ricerca per somiglianza di significato |
 | **ChromaDB** | Database vettoriale usato per memorizzare gli embedding su disco |
 | **Vault** | Raccolta di note personali (Obsidian, LogSeq, export Notion) indicizzabile come KB |

@@ -17,3 +17,18 @@ os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _kb_documentale_in_cartella_temporanea(monkeypatch, tmp_path_factory):
+    """
+    v1.16.3 — Nessun test apre knowledge_base/vectorstore della repo: l'indice
+    della Knowledge Base di ogni test sta in una cartella temporanea sua.
+    (Un KnowledgeBaseManager() senza percorso, come quello di app.py, finiva
+    sull'indice vero.)
+    """
+    monkeypatch.setattr(
+        "rag.vector_store.KNOWLEDGE_BASE_DIR", tmp_path_factory.mktemp("kb_documentale")
+    )

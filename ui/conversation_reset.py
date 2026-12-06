@@ -30,6 +30,8 @@ def reset_conversation() -> None:
     st.session_state["kb_metadata"] = dict(KB_METADATA_DEFAULT)
     # v1.14.2 - Reset vault_used
     st.session_state["vault_used"] = False
+    # v1.16.3 - L'avviso sulla KB di una conversazione aperta prima non vale più
+    st.session_state.pop("kb_conversation_notice", None)
     # v1.16.0 - Reset metadati del guard
     st.session_state.pop("pii_guard", None)
     st.session_state["pii_removed"] = 0
