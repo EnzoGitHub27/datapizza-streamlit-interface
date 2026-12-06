@@ -370,17 +370,18 @@ def test_rifacimento_che_da_errore_l_indice_vecchio_resta(tmp_path, monkeypatch)
     calls = _flaky(redo, monkeypatch, RuntimeError("disco pieno (finto)"))
     assert redo.index_documents() is False and len(calls) == 2
 
-    # l'indice vecchio è com'era, e la provvisoria è già stata tolta
+    # l'indice vecchio è com'era. v1.18.0 — la provvisoria non si butta più:
+    # i gruppi già scritti restano e si può riprendere (tests/test_kb_incremental.py)
     manager = _new_manager()
     [entry] = manager.list_indexes()
     assert entry["info"] == info_before
     after = manager.vector_store.collection.get(include=["documents"])
     assert sorted(after["ids"]) == sorted(before["ids"])
-    assert not any(n.endswith(".tmp") for n in _all_collections(manager))
+    assert [i["name"] for i in manager.list_interrupted()] == [entry["name"] + ".tmp"]
     assert _sources_found(manager) == {"Vault_Finto"}
 
 
-def test_rifacimento_interrotto_l_indice_vecchio_resta_e_la_provvisoria_si_toglie_al_riavvio(tmp_path, monkeypatch):
+def test_rifacimento_interrotto_l_indice_vecchio_resta_e_la_provvisoria_resta_per_riprendere(tmp_path, monkeypatch):
     folder = _folder(tmp_path, "Vault_Finto", notes=4)
     other = _manager(_folder(tmp_path, "Altro", notes=2))
     assert other.index_documents()
@@ -404,8 +405,12 @@ def test_rifacimento_interrotto_l_indice_vecchio_resta_e_la_provvisoria_si_togli
     assert name + ".tmp" in _all_collections(same_process)
     assert len(same_process.list_indexes()) == 2, "la provvisoria non è un indice"
 
-    # all'avvio successivo la provvisoria non c'è più, e l'indice vecchio è intatto
+    # all'avvio successivo l'indice vecchio è intatto. v1.18.0 — la provvisoria
+    # di un'indicizzazione a gruppi non si toglie più all'avvio: si può
+    # riprendere, o buttare via (fino alla 1.17.0 si toglieva)
     manager = _new_manager()
+    assert [i["name"] for i in manager.list_interrupted()] == [name + ".tmp"]
+    assert manager.discard_interrupted(name + ".tmp")
     assert not any(n.endswith(".tmp") for n in _all_collections(manager))
     by_name = {index_info.entry_name(e): e for e in manager.list_indexes()}
     assert set(by_name) == {"Vault_Finto", "Altro"}
@@ -684,7 +689,7 @@ def test_nel_pannello_senza_indici_il_riquadro_e_aperto(monkeypatch, tmp_path):
     assert _menu(at) is None, "senza indici il menu non c'è"
     assert _expander(at, NEW_SOURCE).proto.expanded is True
     assert "Nessun indice ancora" in _sidebar_text(at)
-    assert not any(b.label in ("🔄 Rifai", "🗑️ Cancella") for b in at.sidebar.button)
+    assert not any(b.label in ("♻️ Rifai", "🗑️ Cancella") or b.key == "kb_index_update" for b in at.sidebar.button)
     assert any("non indicizzata" in w.value for w in at.warning)
     # dentro il riquadro c'è tutto quello di prima: tipo di sorgente, chunk
     assert any(s.label in ("Seleziona sorgente", "Tipo sorgente") for s in at.sidebar.selectbox)
@@ -792,7 +797,7 @@ def test_nel_pannello_rifai_usa_i_dati_registrati_e_chiede_conferma(monkeypatch,
     by_name = {index_info.entry_name(e): e for e in manager.list_indexes()}
     _menu(at).set_value(by_name["Vault_A"]["name"]).run()
 
-    _click(at, "🔄 Rifai")
+    _click(at, "♻️ Rifai")  # v1.18.0: «🔄» ora è di «Aggiorna»
     warning = next(w.value for w in at.sidebar.warning if "Rifaccio l'indice" in w.value)
     assert "«Vault_A» con chunk 1200/200 (ora è 200/50)" in warning
     assert "circa " in warning and "resta in uso finché il nuovo non è completo" in warning
