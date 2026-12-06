@@ -6,6 +6,23 @@ from pathlib import Path
 from typing import Dict, Any
 import hashlib
 
+# v1.17.0 — i dati per file che LocalFolderAdapter mette nei metadati del
+# documento e che finiscono in ogni suo chunk
+FILE_FIELDS = ("rel_path", "file_size", "file_mtime_ns", "file_hash")
+
+
+def file_fingerprint(file_path) -> str:
+    """
+    L'impronta del contenuto di un file: BLAKE2b a 128 bit dei suoi byte, in
+    esadecimale (32 caratteri). Non dipende dalla data né dal nome: un file
+    toccato senza cambiarlo ha la stessa impronta.
+    """
+    digest = hashlib.blake2b(digest_size=16)
+    with open(file_path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
 
 class Document:
     """
@@ -85,7 +102,7 @@ class Chunk:
     
     def to_dict(self) -> Dict[str, Any]:
         """Converte il chunk in dizionario per storage."""
-        return {
+        data = {
             "id": self.id,
             "text": self.text,
             "source": self.document.path,
@@ -94,6 +111,15 @@ class Chunk:
             "start_char": self.start_char,
             "end_char": self.end_char,
         }
+        # v1.17.0 — i dati del file, in ogni chunk di cartelle e vault: il
+        # percorso relativo alla sorgente, la dimensione, la data di modifica
+        # e l'impronta del contenuto. Serviranno a ricalcolare solo i file
+        # cambiati (giro 13) senza rifare l'indice. «source» resta com'è.
+        for key in FILE_FIELDS:
+            value = self.document.metadata.get(key)
+            if value is not None:
+                data[key] = value
+        return data
     
     def __repr__(self):
         return f"Chunk({self.document.metadata.get('filename')}[{self.chunk_index}])"

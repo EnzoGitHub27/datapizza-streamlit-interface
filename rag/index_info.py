@@ -1,6 +1,13 @@
 # rag/index_info.py
-# DeepAiUG v1.16.3 - Che cosa c'è nell'indice della Knowledge Base
+# DeepAiUG v1.17.0 - Che cosa c'è negli indici della Knowledge Base
 # ============================================================================
+# v1.17.0 — ogni sorgente ha il suo indice, cioè la sua raccolta in ChromaDB,
+# con un nome stabile ricavato dal tipo e da una chiave della sorgente. Il
+# registro degli indici sono le raccolte stesse con i loro metadati: niente
+# file a parte che possa restare vecchio. Qui stanno i nomi delle raccolte, i
+# campi e i testi; chi apre ChromaDB è rag/vector_store.py.
+#
+# v1.16.3:
 # A ogni indicizzazione riuscita si registra, nei metadati della raccolta di
 # ChromaDB, di che cosa è fatto l'indice: sorgente, tipo, documenti, chunk,
 # dimensione e sovrapposizione dei chunk, data, chunk oltre il limite
@@ -14,10 +21,14 @@
 # barra laterale.
 # ============================================================================
 
+import hashlib
+import json
+import re
+import unicodedata
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 
 # Prefisso delle chiavi nei metadati della raccolta
 META_PREFIX = "index_"
@@ -34,7 +45,31 @@ FIELDS = (
     "over_limit",     # chunk oltre la lunghezza massima dell'embedder
     "token_limit",    # la lunghezza massima, letta dal modello
     "seconds",        # secondi per embedding e scrittura
+    # v1.17.0 — un indice per sorgente
+    "key",            # la chiave della sorgente, da cui viene il nome della raccolta
+    "name",           # il nome da mostrare nel menu
+    "kind",           # obsidian | logseq | notion | folder | mediawiki | dokuwiki
+    "source_id",      # l'id in wiki_sources.yaml, se la sorgente viene da lì
+    "extensions",     # le estensioni lette (cartelle e vault)
+    "exclusions",     # le cartelle escluse (cartelle e vault)
+    "recursive",      # sottocartelle comprese
 )
+# I campi che sono liste: nei metadati di ChromaDB stanno come testo JSON
+LIST_FIELDS = ("extensions", "exclusions")
+
+# v1.17.0 — i nomi delle raccolte
+COLLECTION_PREFIX = "kb_"
+# la raccolta unica di prima della 1.17.0: si adotta così com'è
+LEGACY_COLLECTION = "wiki_knowledge_base"
+# una raccolta in costruzione: prende il posto della vecchia solo alla fine
+TMP_SUFFIX = ".tmp"
+
+KIND_ICONS = {
+    "obsidian": "🟣", "logseq": "🟤", "notion": "⬛", "folder": "📁",
+    "local": "📁", "mediawiki": "🌐", "dokuwiki": "📘",
+}
+UNRECORDED_ICON = "📦"
+UNRECORDED_NAME = "indice precedente (sorgente non registrata)"
 
 NOT_RECORDED = "non registrato"
 
@@ -49,21 +84,49 @@ _CHARS_AT_TOKEN_LIMIT = 1600
 
 def to_metadata(info: Dict[str, Any]) -> Dict[str, Any]:
     """I campi dell'indice come chiavi dei metadati di ChromaDB (niente None)."""
-    return {
-        META_PREFIX + k: info[k]
-        for k in FIELDS
-        if info.get(k) is not None
-    }
+    metadata = {}
+    for k in FIELDS:
+        value = info.get(k)
+        if value is None:
+            continue
+        if k in LIST_FIELDS:
+            value = json.dumps(list(value), ensure_ascii=False)
+        metadata[META_PREFIX + k] = value
+    return metadata
 
 
 def from_metadata(metadata: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """I campi dell'indice letti dai metadati della raccolta."""
     metadata = metadata or {}
-    return {
-        k: metadata[META_PREFIX + k]
-        for k in FIELDS
-        if metadata.get(META_PREFIX + k) is not None
-    }
+    info = {}
+    for k in FIELDS:
+        value = metadata.get(META_PREFIX + k)
+        if value is None:
+            continue
+        if k in LIST_FIELDS:
+            try:
+                value = list(json.loads(value))
+            except (TypeError, ValueError):
+                continue
+        info[k] = value
+    return info
+
+
+def strip_credentials(url: str) -> str:
+    """
+    v1.17.0 — L'indirizzo senza nome utente e password («https://u:p@wiki» →
+    «https://wiki»), e senza la parte dopo «?» o «#», dove a volte finisce un
+    token: nei metadati e nei nomi delle raccolte non entra nessuna credenziale.
+    """
+    url = str(url or "").strip()
+    try:
+        parts = urlparse(url)
+    except ValueError:
+        return url
+    if not parts.netloc:
+        return url
+    host = parts.netloc.rsplit("@", 1)[-1]
+    return urlunparse((parts.scheme, host, parts.path, "", "", ""))
 
 
 def normalize_source(source_type: Optional[str], source: Optional[str]) -> str:
@@ -76,23 +139,125 @@ def normalize_source(source_type: Optional[str], source: Optional[str]) -> str:
             return str(Path(source).expanduser().resolve())
         except (OSError, RuntimeError):
             return source
-    return source.rstrip("/")
+    return strip_credentials(source).rstrip("/")
+
+
+def _adapter_type(adapter) -> str:
+    if getattr(adapter, "folder_path", None):
+        return "local"
+    kind = type(adapter).__name__.lower()
+    if "mediawiki" in kind:
+        return "mediawiki"
+    if "dokuwiki" in kind:
+        return "dokuwiki"
+    return str(getattr(adapter, "name", "sorgente")).lower()
 
 
 def describe_adapter(adapter) -> Tuple[str, str]:
     """(tipo, sorgente) dell'adapter: la cartella locale o l'indirizzo della wiki."""
-    folder = getattr(adapter, "folder_path", None)
-    if folder:
-        return "local", normalize_source("local", folder)
-    kind = type(adapter).__name__.lower()
-    if "mediawiki" in kind:
-        source_type = "mediawiki"
-    elif "dokuwiki" in kind:
-        source_type = "dokuwiki"
-    else:
-        source_type = str(getattr(adapter, "name", "sorgente")).lower()
+    source_type = _adapter_type(adapter)
+    if source_type == "local":
+        return "local", normalize_source("local", adapter.folder_path)
     url = getattr(adapter, "wiki_url", "") or (getattr(adapter, "config", None) or {}).get("url", "")
     return source_type, normalize_source(source_type, url)
+
+
+# ----------------------------------------------------------------------------
+# v1.17.0 — un indice per sorgente: la chiave e il nome della raccolta
+# ----------------------------------------------------------------------------
+
+def source_key(
+    source_type: Optional[str],
+    source: Optional[str],
+    api_path: Optional[str] = None,
+    namespaces=None,
+) -> str:
+    """
+    La chiave della sorgente, da cui viene il nome della raccolta.
+
+    - cartelle e vault: il percorso assoluto risolto (la stessa cartella
+      scritta con la barra finale, in modo relativo o con «~» dà la stessa
+      chiave);
+    - MediaWiki: l'indirizzo più il percorso dell'API;
+    - DokuWiki: l'indirizzo più i namespace.
+    Mai le credenziali.
+    """
+    source_type = source_type or "local"
+    base = normalize_source(source_type, source)
+    if not base or source_type == "local":
+        return base
+    if source_type == "mediawiki":
+        path = "/" + str(api_path or "/w/api.php").strip().strip("/")
+        return f"{base}|{path}"
+    if source_type == "dokuwiki":
+        spaces = sorted(str(n).strip() for n in (namespaces or []) if str(n).strip())
+        return f"{base}|{','.join(spaces)}"
+    return base
+
+
+def _slug(text: str, limit: int = 24) -> str:
+    """Solo [a-z0-9-]: i nomi delle raccolte di ChromaDB non accettano altro."""
+    plain = unicodedata.normalize("NFKD", str(text)).encode("ascii", "ignore").decode("ascii")
+    plain = re.sub(r"[^a-z0-9]+", "-", plain.lower()).strip("-")
+    return plain[:limit].strip("-") or "sorgente"
+
+
+def collection_name(source_type: Optional[str], key: str) -> str:
+    """
+    Il nome stabile della raccolta di una sorgente:
+    «kb_<tipo>_<nome leggibile>_<impronta della chiave>», per esempio
+    «kb_local_ferrolago-brain_3f2a9c0d1b7e».
+
+    ChromaDB 1.4.1 accetta da 3 a 512 caratteri fra [a-zA-Z0-9._-], con una
+    lettera o una cifra all'inizio e alla fine: il nome leggibile serve solo a
+    chi guarda dentro il database, a distinguere le sorgenti è l'impronta.
+    """
+    source_type = _slug(source_type or "local", 12)
+    if source_type == "local":
+        readable = Path(key).name or key
+    else:
+        readable = urlparse(key.split("|", 1)[0]).netloc or key
+    digest = hashlib.sha1(f"{source_type}\n{key}".encode("utf-8")).hexdigest()[:12]
+    return f"{COLLECTION_PREFIX}{source_type}_{_slug(readable)}_{digest}"
+
+
+def is_index_collection(name: str) -> bool:
+    """True per le raccolte che sono indici della Knowledge Base (non le provvisorie)."""
+    if name.endswith(TMP_SUFFIX):
+        return False
+    return name == LEGACY_COLLECTION or name.startswith(COLLECTION_PREFIX)
+
+
+def adapter_fields(adapter) -> Dict[str, Any]:
+    """
+    Che cosa si registra di una sorgente quando la si indicizza: tipo,
+    sorgente, chiave, nome da mostrare, e per cartelle e vault estensioni,
+    esclusioni e ricorsione (servono a «Rifai l'indice» e, dal giro 13, a
+    capire quando l'aggiornamento parziale non vale). Mai password o token.
+    """
+    source_type, source = describe_adapter(adapter)
+    config = getattr(adapter, "config", None) or {}
+    fields: Dict[str, Any] = {"source_type": source_type, "source": source}
+    if source_type == "local":
+        from .vault import detect_vault_type, exclusion_patterns
+
+        fields["key"] = source_key("local", source)
+        fields["kind"] = detect_vault_type(source).get("type", "folder")
+        fields["name"] = str(config.get("display_name") or Path(source).name or source)
+        fields["extensions"] = [str(e) for e in (getattr(adapter, "extensions", None) or [])]
+        fields["exclusions"] = exclusion_patterns(source, getattr(adapter, "exclude_patterns", None))
+        fields["recursive"] = bool(getattr(adapter, "recursive", True))
+    else:
+        fields["key"] = source_key(
+            source_type, source,
+            api_path=getattr(adapter, "api_path", None),
+            namespaces=getattr(adapter, "namespaces", None),
+        )
+        fields["kind"] = source_type
+        fields["name"] = str(config.get("display_name") or urlparse(source).netloc or source)
+    if config.get("source_id"):
+        fields["source_id"] = str(config["source_id"])
+    return fields
 
 
 def is_recorded(info: Optional[Dict[str, Any]]) -> bool:
@@ -101,9 +266,11 @@ def is_recorded(info: Optional[Dict[str, Any]]) -> bool:
 
 
 def source_name(info: Optional[Dict[str, Any]]) -> str:
-    """Il nome breve della sorgente: la cartella, o l'host della wiki."""
+    """Il nome breve della sorgente: quello registrato, la cartella, o l'host della wiki."""
     if not is_recorded(info):
         return "sorgente non registrata"
+    if info.get("name"):
+        return str(info["name"])
     source = str(info["source"])
     if info.get("source_type", "local") == "local":
         return Path(source).name or source
@@ -180,86 +347,157 @@ def over_limit_text(info: Optional[Dict[str, Any]], chunk_count: int) -> Optiona
     )
 
 
-def index_notes(
-    stats: Dict[str, Any],
+def adoption_fields(info: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Che cosa si aggiunge ai dati di un indice fatto con la 1.16.3 quando lo si
+    adotta: la chiave della sorgente e, per una cartella che c'è ancora, il
+    tipo di vault. I chunk non si toccano e non si ricalcola niente.
+    """
+    source_type = info.get("source_type", "local")
+    fields: Dict[str, Any] = {"key": source_key(source_type, info["source"])}
+    if source_type != "local":
+        fields["kind"] = source_type
+    elif Path(str(info["source"])).is_dir():
+        from .vault import detect_vault_type
+
+        fields["kind"] = detect_vault_type(str(info["source"])).get("type", "folder")
+    return fields
+
+
+def info_key(info: Optional[Dict[str, Any]]) -> str:
+    """La chiave della sorgente di un indice (ricavata, per gli indici della 1.16.3)."""
+    if not is_recorded(info):
+        return ""
+    return str(info.get("key") or source_key(info.get("source_type"), info["source"]))
+
+
+def find_entry(entries: List[Dict[str, Any]], source_type: Optional[str], key: str) -> Optional[Dict[str, Any]]:
+    """L'indice di una sorgente fra quelli che ci sono, o None."""
+    if not key:
+        return None
+    source_type = source_type or "local"
+    for entry in entries:
+        info = entry.get("info") or {}
+        if info.get("source_type", "local") == source_type and info_key(info) == key:
+            return entry
+    return None
+
+
+def kind_icon(info: Optional[Dict[str, Any]]) -> str:
+    if not is_recorded(info):
+        return UNRECORDED_ICON
+    return KIND_ICONS.get(str(info.get("kind") or info.get("source_type") or "local"), "📄")
+
+
+def entry_name(entry: Dict[str, Any]) -> str:
+    info = entry.get("info") or {}
+    return source_name(info) if is_recorded(info) else UNRECORDED_NAME
+
+
+def entry_label(entry: Dict[str, Any], now: Optional[datetime] = None) -> str:
+    """
+    La riga del menu «Indice in uso»:
+    «🟣 Ferrolago_Brain · 80 doc · 392 chunk · 06/12».
+    """
+    info = entry.get("info") or {}
+    parts = [
+        f"{kind_icon(info)} {entry_name(entry)}",
+        f"{entry.get('document_count', 0)} doc",
+        f"{entry.get('chunk_count', 0)} chunk",
+    ]
+    dt = indexed_at(info)
+    if dt is not None:
+        now = now or datetime.now()
+        parts.append(dt.strftime("%d/%m" if dt.year == now.year else "%d/%m/%Y"))
+    if entry.get("stale"):
+        parts.append("da rifare")
+    return " · ".join(parts)
+
+
+def stale_text(entry: Dict[str, Any], active_model: str) -> str:
+    """Un indice fatto con un altro modello degli embedding: non si azzera, si dice."""
+    made_with = entry.get("embedding_model") or "un modello non registrato"
+    return (
+        f"⚠️ L'indice di «{entry_name(entry)}» è da rifare: è stato costruito con "
+        f"{_short_model(made_with)}, ora il modello è {_short_model(active_model)}. "
+        f"Finché non lo rifai non si può interrogare; i suoi dati restano sul disco."
+    )
+
+
+def _short_model(tag: str) -> str:
+    return str(tag).rsplit("/", 1)[-1]
+
+
+def new_source_note(
+    entries: List[Dict[str, Any]],
     source_type: Optional[str],
-    source: Optional[str],
+    key: str,
     chunk_size: int,
     chunk_overlap: int,
-) -> List[Tuple[str, str]]:
+) -> Optional[str]:
     """
-    Le righe da mostrare prima del pulsante «Indicizza»: (livello, testo), con
-    livello «warning» o «info».
-
-    - si sta per indicizzare una sorgente diversa da quella nell'indice:
-      l'indice di «X» verrà sostituito;
-    - la sorgente è la stessa (o non è ancora scritta) ma i cursori dei chunk
-      sono diversi da quelli dell'indice: per usare i valori nuovi va rifatto.
+    La riga prima del pulsante, in «Indicizza una sorgente nuova»: se la
+    sorgente scritta ha già un indice lo dice (verrà rifatto, non se ne fa un
+    doppione); se no, dice che gli altri indici restano.
     """
-    chunk_count = stats.get("chunk_count", 0)
-    if not chunk_count:
-        return []
-    info = stats.get("index") or {}
-    counts = counts_text(stats.get("document_count", 0), chunk_count)
-    source = (source or "").strip()
-
-    if not is_recorded(info):
-        if not source:
-            return []
-        return [(
-            "warning",
-            f"⚠️ Nell'indice ci sono già {counts}, di una sorgente non registrata "
-            f"(indice fatto prima della 1.16.3): indicizzando verranno sostituiti.",
-        )]
-
-    if source and not same_source(info, source_type, source):
-        return [(
-            "warning",
-            f"⚠️ La sorgente scelta qui non è quella dell'indice: indicizzandola, "
-            f"l'indice di «{source_name(info)}» ({counts}) verrà sostituito "
-            f"(la Knowledge Base tiene un indice solo).",
-        )]
-
+    if not key:
+        return None
+    existing = find_entry(entries, source_type, key)
+    if existing is None:
+        if not entries:
+            return None
+        return "ℹ️ Questa sorgente non ha ancora un indice: gli altri indici restano come sono."
+    info = existing.get("info") or {}
+    dt = indexed_at(info)
+    when = f" del {dt.strftime('%d/%m')}" if dt else ""
+    text = f"ℹ️ «{entry_name(existing)}» ha già un indice{when}: verrà rifatto"
     params = format_params(info)
-    if params and (int(info["chunk_size"]), int(info["chunk_overlap"])) != (int(chunk_size), int(chunk_overlap)):
-        return [(
-            "info",
-            f"ℹ️ L'indice è stato costruito con {params}: per usare i valori nuovi "
-            f"({int(chunk_size)}/{int(chunk_overlap)}) va rifatto.",
-        )]
-    return []
+    new_params = f"{int(chunk_size)}/{int(chunk_overlap)}"
+    if params and params != new_params:
+        text += f" con chunk {new_params} (ora è {params})"
+    return text + ". Quello di adesso resta finché il nuovo non è completo."
 
 
-def conversation_notice(stats: Dict[str, Any], folder_path: str) -> Optional[str]:
+def conversation_notice(
+    found: Optional[Dict[str, Any]],
+    active: Optional[Dict[str, Any]],
+    folder_path: str,
+) -> Optional[str]:
     """
-    Aprendo una conversazione salvata con la KB: None se l'indice su disco è
-    della sua cartella (si usa com'è); altrimenti l'avviso per la barra
+    Aprendo una conversazione salvata con la KB: None se la sua cartella ha un
+    indice (lo si attiva e si usa com'è); altrimenti l'avviso per la barra
     laterale. Non si indicizza mai da soli.
     """
-    info = stats.get("index") or {}
-    chunk_count = stats.get("chunk_count", 0)
-    name = Path(folder_path).name or folder_path
-    if chunk_count and same_source(info, "local", folder_path):
+    if found is not None:
         return None
-    if not chunk_count:
-        return (
-            f"⚠️ Questa conversazione usava la cartella «{name}», ma l'indice è vuoto. "
-            f"Per cercare nei documenti indicizzala con il pulsante qui sotto: "
-            f"non parte da sola."
-        )
-    counts = counts_text(stats.get("document_count", 0), chunk_count)
-    if not is_recorded(info):
-        return (
-            f"⚠️ Questa conversazione usava la cartella «{name}». Nell'indice ci sono "
-            f"{counts} di una sorgente non registrata (indice fatto prima della 1.16.3): "
-            f"le risposte cercano lì. Se non è «{name}», indicizzala con il pulsante "
-            f"qui sotto: non parte da sola."
-        )
-    return (
-        f"⚠️ Questa conversazione usava la cartella «{name}», ma l'indice è di "
-        f"«{source_name(info)}» ({counts}): le risposte cercano lì. Per usare «{name}» "
-        f"indicizzala con il pulsante qui sotto: non parte da sola."
+    name = Path(folder_path).name or folder_path
+    how = (
+        f"Per usare «{name}» aprila in «➕ Indicizza una sorgente nuova»: "
+        f"l'indicizzazione non parte da sola."
     )
+    if active is None:
+        return (
+            f"⚠️ Questa conversazione usava la cartella «{name}», che non ha un indice, "
+            f"e non c'è nessun altro indice: le risposte non cercano nei documenti. {how}"
+        )
+    counts = counts_text(active.get("document_count", 0), active.get("chunk_count", 0))
+    return (
+        f"⚠️ Questa conversazione usava la cartella «{name}», che non ha un indice. "
+        f"L'indice in uso è «{entry_name(active)}» ({counts}): le risposte cercano lì. {how}"
+    )
+
+
+def rebuild_estimate(info: Dict[str, Any], chunk_size: int, default: float) -> Tuple[int, float]:
+    """
+    (chunk, secondi) stimati per «Rifai l'indice», senza leggere la sorgente:
+    i chunk dell'indice di adesso, in proporzione se cambia la dimensione, per
+    i secondi a chunk misurati l'ultima volta.
+    """
+    chunks = int(info.get("chunks") or 0)
+    old_size = int(info.get("chunk_size") or 0)
+    if old_size and chunk_size and old_size != int(chunk_size):
+        chunks = int(round(chunks * old_size / int(chunk_size)))
+    return chunks, chunks * seconds_per_chunk(info, chunk_size, default=default)
 
 
 def seconds_per_chunk(
