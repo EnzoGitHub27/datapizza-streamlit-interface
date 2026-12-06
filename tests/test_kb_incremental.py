@@ -822,6 +822,10 @@ def test_due_schede_una_non_tocca_la_provvisoria_dell_altra_che_lavora(tmp_path,
         other = KnowledgeBaseManager()
         [item] = other.list_interrupted()
         seen.append(item["working"])
+        assert item["mine"] is False, "per l'altra scheda è il lavoro di un'altra"
+        # per la scheda che lavora, invece, è il suo (serve quando un clic la interrompe)
+        assert working_tab.list_interrupted()[0]["mine"] is True
+        assert other.vector_store.wait_until_idle(item["name"], timeout=0.3) is False
         assert name + ".tmp" in _all_collections(other), "non la butta all'avvio"
         assert other.resume_index(item["name"])["status"] == "busy"
         assert other.discard_interrupted(item["name"]) is False
@@ -831,6 +835,7 @@ def test_due_schede_una_non_tocca_la_provvisoria_dell_altra_che_lavora(tmp_path,
 
     assert working_tab.index_documents(progress_callback=other_tab_looks)
     assert seen == [True]
+    assert working_tab.vector_store.wait_until_idle(name + ".tmp", timeout=0.3) is True
     manager = _new_manager()
     assert manager.list_interrupted() == [] and len(manager.list_indexes()) == 1
     assert not manager.vector_store.is_working(name + ".tmp")
@@ -1315,3 +1320,35 @@ def test_nel_pannello_un_aggiornamento_rimasto_a_meta_si_vede(monkeypatch, tmp_p
     _click_update(at)
     assert "L'ultimo aggiornamento è rimasto a metà" not in _sidebar_text(at)
     assert "updating" not in at.session_state["kb_manager"].active_index()["info"]
+
+
+def test_nel_pannello_un_clic_durante_l_indicizzazione_aspetta_e_propone_riprendi(monkeypatch, tmp_path):
+    # Streamlit fa ripartire subito la pagina, mentre il lavoro di prima sta
+    # ancora finendo il blocco: il pannello lo aspetta e poi propone «Riprendi»
+    import threading
+
+    from rag import vector_store
+
+    with monkeypatch.context() as patch:
+        folder, name = _interrupted_first_indexing(tmp_path, patch, good_calls=9)
+    _restart()
+    at, _ = _app(monkeypatch, tmp_path, use_knowledge_base=True)
+    store = at.session_state["kb_manager"].vector_store
+    key = (store.persist_path, name + ".tmp")
+
+    # il lavoro di prima di QUESTA scheda, che smette dopo mezzo secondo
+    vector_store._working[key] = id(store)
+    threading.Timer(0.5, lambda: vector_store._working.pop(key, None)).start()
+    at.run()
+    assert not at.exception, at.exception
+    assert any("«Vault_Finto» interrotta" in w.value for w in at.sidebar.warning)
+    assert "▶️ Riprendi" in _buttons(at)
+
+    # se è un'altra scheda a lavorare non si aspetta: lo si dice, senza pulsanti
+    vector_store._working[key] = -1
+    try:
+        at.run()
+        assert any("in corso in un'altra scheda" in i.value for i in at.sidebar.info)
+        assert "▶️ Riprendi" not in _buttons(at) and "🗑️ Butta via" not in _buttons(at)
+    finally:
+        vector_store._working.pop(key, None)

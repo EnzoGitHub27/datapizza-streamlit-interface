@@ -66,6 +66,9 @@ KB_INDEX_SYNCED_KEY = "kb_index_synced"
 KB_INDEX_PENDING_KEY = "kb_index_pending"
 KB_SOURCE_PRESELECT_KEY = "kb_source_preselect"
 NEW_SOURCE_LABEL = "➕ Indicizza una sorgente nuova"
+# v1.18.0 — quanto si aspetta che il lavoro interrotto da un clic finisca il
+# blocco in corso (un blocco da 32 chunk prende 3–8 secondi sulla CPU)
+WAIT_FOR_STOP_SECONDS = 30
 
 CHUNK_SIZE_STEP = 100
 CHUNK_OVERLAP_STEP = 50
@@ -399,6 +402,27 @@ def _render_interrupted(kb_manager, entries: list):
     for item in kb_manager.list_interrupted():
         info = item.get("info") or {}
         shown = index_info.source_name(info)
+        if item.get("working") and item.get("mine"):
+            # È il lavoro di prima di questa stessa scheda: hai premuto altro
+            # mentre indicizzava. Streamlit ha già fatto ripartire la pagina,
+            # ma quel lavoro si ferma solo alla fine del blocco in corso
+            # (qualche secondo): lo si aspetta, poi si propone «Riprendi».
+            slot = _container.empty()
+            slot.info(f"⏳ Fermo l'indicizzazione di «{shown}»: finisce il blocco in corso…")
+            stopped = kb_manager.vector_store.wait_until_idle(item["name"], WAIT_FOR_STOP_SECONDS)
+            slot.empty()
+            if not stopped:
+                _container.info(
+                    f"⏳ L'indicizzazione di «{shown}» si sta ancora fermando: fra qualche "
+                    f"secondo, al prossimo clic, qui trovi «▶️ Riprendi»."
+                )
+                continue
+            item = next(
+                (i for i in kb_manager.list_interrupted() if i["name"] == item["name"]), None
+            )
+            if item is None:
+                continue
+            info = item.get("info") or {}
         text = index_info.interrupted_text(item)
         if item.get("working"):
             _container.info("⏳ " + text.replace(" interrotta", " in corso in un'altra scheda") + ".")

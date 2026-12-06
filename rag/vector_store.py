@@ -38,10 +38,14 @@ ACTIVE_INDEX_FILE = "active_index.json"
 # sta indicizzando).
 _cleaned_paths = set()
 # v1.18.0 — le raccolte su cui qualcuno sta scrivendo in questo momento, in
-# questo processo: (cartella, nome). Le schede del browser stanno tutte nello
-# stesso processo: così una scheda non propone «Riprendi» né «Butta via» per
-# un'indicizzazione che un'altra scheda sta facendo, e non ci scrive sopra.
-_working = set()
+# questo processo: (cartella, nome) → chi (lo store di quella scheda). Le
+# schede del browser stanno tutte nello stesso processo: così una scheda non
+# propone «Riprendi» né «Butta via» per un'indicizzazione che un'altra scheda
+# sta facendo, e non ci scrive sopra. Serve sapere anche CHI: se in una scheda
+# si preme un altro pulsante mentre indicizza, Streamlit fa ripartire subito
+# la pagina e il lavoro di prima si ferma solo alla fine del blocco in corso;
+# per qualche secondo la stessa scheda vede il proprio lavoro «ancora in corso».
+_working = {}
 # v1.16.3 — per un indice fatto prima della 1.16.3 i documenti si contano una
 # volta dai metadati dei chunk, a pagine di questa misura
 _LEGACY_SCAN_PAGE = 5000
@@ -409,15 +413,32 @@ class SimpleVectorStore:
         """True se in questo processo qualcuno sta scrivendo nella raccolta `name`."""
         return (self.persist_path, name) in _working
 
+    def is_mine(self, name: str) -> bool:
+        """True se a scrivere nella raccolta `name` è questo stesso store (questa scheda)."""
+        return _working.get((self.persist_path, name)) == id(self)
+
+    def wait_until_idle(self, name: str, timeout: float = 20.0) -> bool:
+        """
+        Aspetta che nessuno scriva più nella raccolta `name` (al massimo
+        `timeout` secondi). Serve quando è il lavoro di prima di questa stessa
+        scheda che si sta fermando: finisce il blocco in corso e smette.
+        """
+        deadline = time.monotonic() + timeout
+        while self.is_working(name):
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.2)
+        return True
+
     @contextmanager
     def working(self, name: str):
         """Segna la raccolta `name` come «ci sto scrivendo», finché dura il blocco."""
         key = (self.persist_path, name)
-        _working.add(key)
+        _working[key] = id(self)
         try:
             yield
         finally:
-            _working.discard(key)
+            _working.pop(key, None)
 
     def open_index(self, name: str):
         """La raccolta `name` aperta per scriverci (con la funzione degli embedding), o None."""
@@ -453,7 +474,8 @@ class SimpleVectorStore:
         raccolte provvisorie di un'indicizzazione a gruppi. Ogni voce: name
         (la provvisoria), final (il nome che avrà l'indice), info (sorgente,
         parametri, file fatti e file in tutto), chunk_count, working (un'altra
-        scheda ci sta lavorando adesso), stale (fatta con un altro modello
+        scheda ci sta lavorando adesso; mine: è questa stessa scheda, il cui
+        lavoro di prima si sta fermando), stale (fatta con un altro modello
         degli embedding: non si riprende). Solo metadati, mai i chunk.
         """
         if not self.ready() or not (self.use_chromadb and self.client):
@@ -480,6 +502,7 @@ class SimpleVectorStore:
                     "info": index_info.from_metadata(metadata),
                     "chunk_count": col.count(),
                     "working": self.is_working(col.name),
+                    "mine": self.is_mine(col.name),
                     "embedding_model": metadata.get("embedding_model"),
                     "stale": metadata.get("embedding_model") != active_tag,
                 })
