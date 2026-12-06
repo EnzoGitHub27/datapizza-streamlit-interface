@@ -5,7 +5,6 @@
 from pathlib import Path
 import streamlit as st
 
-from config import DEFAULT_CHUNK_SIZE, DEFAULT_CHUNK_OVERLAP
 from core import (
     list_saved_conversations,
     load_conversation,
@@ -13,11 +12,10 @@ from core import (
     extract_kb_settings,
     get_kb_metadata,
 )
-from rag import KnowledgeBaseManager, TextChunker, LocalFolderAdapter
-from rag.embeddings import get_seconds_per_file, format_eta, get_active_model_tag
+from rag import KnowledgeBaseManager, index_info
 from config.constants import VAULT_SESSION_KEY, VAULT_LAST_SYNC_KEY, VAULT_FILE_COUNT_KEY
-from rag.vault import detect_vault_type, scan_vault_files
-import time
+from rag.vault import detect_vault_type
+from ui.sidebar.knowledge_base import KB_CONVERSATION_NOTICE_KEY, restore_vault_state
 from ui.socratic import SocraticHistory, clear_socratic_cache  # v1.9.0
 
 
@@ -102,14 +100,10 @@ def render_conversations_manager():
                             "caricata con un provider cloud per motivi di privacy."
                         )
                     else:
-                        # Controlla se ha vault pesante — se sì chiede conferma
-                        needs_confirm = _has_heavy_kb(sel_entry["id"])
-                        if needs_confirm:
-                            st.session_state["pending_load_id"] = sel_entry["id"]
-                            st.rerun()
-                        else:
-                            _load_conversation(sel_entry["id"])
-                            st.rerun()
+                        # v1.16.3 — aprire una conversazione non reindicizza
+                        # più: niente attesa, quindi niente conferma
+                        _load_conversation(sel_entry["id"])
+                        st.rerun()
 
             with col_d:
                 # v1.15.4 — conferma, poi via il file E i pezzi nella KB Chat
@@ -142,22 +136,6 @@ def render_conversations_manager():
                     "⚠️ Conversazione eliminata, ma la KB Chat non ha risposto: "
                     "usa «🔄 Aggiorna KB Chat» per togliere i suoi pezzi."
                 )
-
-            # Pannello conferma per vault pesanti
-            pending_id = st.session_state.get("pending_load_id")
-            if pending_id and pending_id == sel_entry["id"]:
-                _show_load_warning(pending_id)
-                col_ok, col_no = st.sidebar.columns(2)
-                with col_ok:
-                    if st.button("✅ Procedi", key="confirm_load"):
-                        st.session_state.pop("pending_load_id", None)
-                        _load_conversation(pending_id)
-                        st.rerun()
-                with col_no:
-                    if st.button("❌ Annulla", key="cancel_load"):
-                        st.session_state.pop("pending_load_id", None)
-                        st.rerun()
-
 
 
 def _get_conversation_icon(conv_info: dict, is_cloud: bool) -> str:
@@ -219,63 +197,6 @@ def _get_kb_metadata_icon(kb_metadata: dict | None) -> str:
     return "📚"
 
 
-def _has_heavy_kb(conversation_id: str) -> bool:
-    """
-    Ritorna True se la conversazione ha una KB locale attiva
-    con almeno 50 file — soglia per mostrare la conferma.
-    """
-    from core import load_conversation as _load_raw
-    data = _load_raw(conversation_id)
-    if not data:
-        return False
-    kb_settings = data.get("knowledge_base", {})
-    if not kb_settings.get("use_knowledge_base", False):
-        return False
-    folder_path = kb_settings.get("kb_folder_path", "")
-    if not folder_path or not Path(folder_path).exists():
-        return False
-    vault_info = detect_vault_type(folder_path)
-    file_list = scan_vault_files(folder_path, vault_info)
-    return len(file_list) >= 50
-
-
-def _show_load_warning(conversation_id: str):
-    """
-    Mostra avviso informativo prima di caricare una conversazione
-    con Knowledge Base attiva. Legge i metadati senza caricare
-    l'intera conversazione.
-    """
-    from core import load_conversation as _load_raw
-    data = _load_raw(conversation_id)
-    if not data:
-        return
-
-    kb_settings = data.get("knowledge_base", {})
-    if not kb_settings.get("use_knowledge_base", False):
-        return
-
-    folder_path = kb_settings.get("kb_folder_path", "")
-    if not folder_path or not Path(folder_path).exists():
-        return
-
-    vault_info = detect_vault_type(folder_path)
-    file_list = scan_vault_files(folder_path, vault_info)
-    n_files = len(file_list)
-
-    # v1.15.0 — stima adattiva al modello di embedding attivo
-    # (era hardcoded 0.4 s/file pre-1.15.0, troppo ottimistica per e5-small)
-    stima_sec = max(10, int(n_files * get_seconds_per_file()))
-    stima_str = format_eta(stima_sec)
-    model_tag = get_active_model_tag()
-    short_model = model_tag.rsplit("/", 1)[-1] if "/" in model_tag else model_tag
-
-    st.sidebar.info(
-        f"{vault_info['icon']} **{vault_info['label']}** — {n_files} file  \n"
-        f"⏱️ Ri-indicizzazione stimata: **{stima_str}** "
-        f"(modello: `{short_model}`)"
-    )
-
-
 def _load_conversation(conversation_id: str):
     """
     Carica una conversazione e ripristina le impostazioni KB.
@@ -327,52 +248,44 @@ def _load_conversation(conversation_id: str):
     st.session_state["kb_chunk_overlap"] = kb_settings["kb_chunk_overlap"]
     st.session_state["rag_top_k"] = kb_settings["rag_top_k"]
     
-    # Ricarica KB se era attiva
-    if kb_settings["use_knowledge_base"]:
-        folder_path = kb_settings["kb_folder_path"]
-        if folder_path and Path(folder_path).exists():
-            kb_manager: KnowledgeBaseManager = st.session_state.get("kb_manager")
-            if kb_manager:
-                # Riconfigura chunker
-                kb_manager.chunker = TextChunker(
-                    chunk_size=kb_settings["kb_chunk_size"],
-                    chunk_overlap=kb_settings["kb_chunk_overlap"]
-                )
-                # Riconfigura adapter
-                adapter = LocalFolderAdapter({
-                    "folder_path": folder_path,
-                    "extensions": kb_settings["kb_extensions"],
-                    "recursive": kb_settings["kb_recursive"]
-                })
-                kb_manager.set_adapter(adapter)
-                # Re-indicizza con progress bar (v1.13.4 callback)
-                progress_bar = st.sidebar.progress(
-                    0, text="Re-indicizzazione in corso..."
-                )
+    # v1.16.3 — La KB della conversazione: si usa l'indice che c'è su disco.
+    # Fino alla 1.16.2 qui si reindicizzava la cartella da soli, a ogni
+    # apertura (34 secondi per 80 note, più di un'ora per un vault grande), e
+    # si buttava via l'indice di un'altra sorgente senza dirlo.
+    _restore_kb_for_conversation(kb_settings)
 
-                def _progress_cb(*args, **kwargs):
-                    # manager.py chiama con (message, float) nelle fasi iniziali
-                    # vector_store.py chiama con (current, total, chunks_done, chunks_total) nel batching
-                    if len(args) == 2 and isinstance(args[0], str):
-                        # Fase caricamento/chunking: (messaggio, progress_float)
-                        progress_bar.progress(
-                            args[1],
-                            text=args[0]
-                        )
-                    elif len(args) == 4:
-                        # Fase batching ChromaDB: (current, total, chunks_done, chunks_total)
-                        current, total, chunks_done, chunks_total = args
-                        progress_bar.progress(
-                            current / total,
-                            text=f"Re-indicizzazione: {chunks_done}/{chunks_total} chunk"
-                        )
 
-                kb_manager.index_documents(progress_callback=_progress_cb)
-                progress_bar.empty()
+def _restore_kb_for_conversation(kb_settings: dict):
+    """
+    v1.16.3 — Aprendo una conversazione salvata con la KB accesa:
 
-                # Aggiorna stato vault
-                vault_info = detect_vault_type(folder_path)
-                file_list = scan_vault_files(folder_path, vault_info)
-                st.session_state[VAULT_SESSION_KEY]    = vault_info
-                st.session_state[VAULT_LAST_SYNC_KEY]  = time.time()
-                st.session_state[VAULT_FILE_COUNT_KEY] = len(file_list)
+    - l'indice su disco è della stessa cartella → si usa com'è;
+    - è di un'altra cartella, o non c'è → un avviso nella barra laterale, e il
+      pulsante «Indicizza» resta a chi usa l'app.
+
+    Lo stato del vault nella sessione (etichetta, ultima sincronizzazione,
+    numero di file) si ricostruisce dai dati registrati con l'indice.
+
+    Mai un'indicizzazione partita da sola.
+    """
+    st.session_state.pop(KB_CONVERSATION_NOTICE_KEY, None)
+
+    folder_path = kb_settings.get("kb_folder_path", "")
+    if not kb_settings.get("use_knowledge_base") or not folder_path:
+        return  # KB spenta, oppure una wiki: l'indice resta com'è
+
+    kb_manager: KnowledgeBaseManager = st.session_state.get("kb_manager")
+    if not kb_manager:
+        return
+
+    stats = kb_manager.get_stats()
+
+    # Lo stato del vault dice sempre che cosa c'è nell'indice (è lì che le
+    # risposte cercano), anche quando non è la cartella della conversazione
+    if not restore_vault_state(stats.get("index") or {}):
+        for key in (VAULT_SESSION_KEY, VAULT_LAST_SYNC_KEY, VAULT_FILE_COUNT_KEY):
+            st.session_state.pop(key, None)
+
+    notice = index_info.conversation_notice(stats, folder_path)
+    if notice:
+        st.session_state[KB_CONVERSATION_NOTICE_KEY] = notice

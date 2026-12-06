@@ -176,6 +176,29 @@ class _EmbeddingsHelper:
         )
         return embeddings.tolist()
 
+    def count_over_limit(self, texts: List[str]) -> Tuple[int, int]:
+        """
+        v1.16.3 — Quanti testi superano la lunghezza massima del modello, e
+        qual è: (oltre, limite). Il limite si legge dal modello (512 token
+        per e5-small). Oltre il limite il modello smette di leggere: la coda
+        del chunk non entra nel vettore, quindi nemmeno nella ricerca.
+
+        Si tokenizza troncando a limite + 1: un testo che arriva a limite + 1
+        è oltre. Costa pochissimo rispetto agli embedding (0,05 s per 229
+        chunk contro 30 s).
+        """
+        limit = int(self.model.max_seq_length)
+        tokenizer = self.model.tokenizer
+        over = 0
+        for start in range(0, len(texts), 256):
+            encoded = tokenizer(
+                [PASSAGE_PREFIX + t for t in texts[start:start + 256]],
+                truncation=True,
+                max_length=limit + 1,
+            )
+            over += sum(1 for ids in encoded["input_ids"] if len(ids) > limit)
+        return over, limit
+
 
 _helper_singleton: Optional[_EmbeddingsHelper] = None
 _helper_init_failed: bool = False
@@ -346,6 +369,18 @@ def get_seconds_per_file() -> float:
     return _TIME_PER_FILE_SECONDS.get(get_active_model_tag(), _DEFAULT_TIME_PER_FILE)
 
 
+def get_default_seconds_per_chunk() -> float:
+    """
+    v1.16.3 — Secondi a chunk di partenza per la stima delle cartelle locali:
+    0,15 s per e5-small sulla CPU (misurato sul portatile i7, 06/12/2026), gli
+    altri modelli in proporzione alla tabella qui sopra. Dopo la prima
+    indicizzazione si usa il tempo registrato con l'indice (rag/index_info.py).
+    """
+    from .index_info import DEFAULT_SECONDS_PER_CHUNK
+
+    return DEFAULT_SECONDS_PER_CHUNK * get_seconds_per_file() / _DEFAULT_TIME_PER_FILE
+
+
 def get_seconds_per_wiki_page(request_delay: float = 0.5) -> float:
     """
     Stima per pagina wiki = HTTP throttling + parsing + embedding.
@@ -353,6 +388,22 @@ def get_seconds_per_wiki_page(request_delay: float = 0.5) -> float:
     contributo dell'embedding è frazione di get_seconds_per_file().
     """
     return float(request_delay) + get_seconds_per_file() * 0.3
+
+
+def format_remaining(seconds: float) -> str:
+    """
+    v1.16.3 — Il tempo che manca, per la barra dell'indicizzazione.
+
+    >>> format_remaining(20)    -> '~20s'
+    >>> format_remaining(200)   -> '~3 min'
+    >>> format_remaining(4200)  -> '~1 h 10 min'
+    """
+    s = max(1, int(round(seconds)))
+    if s < 60:
+        return f"~{s}s"
+    if s < 3600:
+        return f"~{round(s / 60)} min"
+    return f"~{s // 3600} h {(s % 3600) // 60:02d} min"
 
 
 def format_eta(seconds: float) -> str:
@@ -368,4 +419,7 @@ def format_eta(seconds: float) -> str:
         return f"~{s}s"
     if s < 300:
         return f"~{s // 60} min"
-    return f"~{s // 60} min (operazione lunga)"
+    if s < 3600:
+        return f"~{s // 60} min (operazione lunga)"
+    # v1.16.3 — un vault grande: le ore si leggono meglio dei minuti
+    return f"~{s // 3600} h {(s % 3600) // 60:02d} min (operazione lunga)"

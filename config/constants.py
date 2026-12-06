@@ -8,9 +8,9 @@ from pathlib import Path
 # VERSIONE
 # ============================================================================
 
-VERSION = "1.16.2"
+VERSION = "1.16.3"
 VERSION_STRING = f"v{VERSION}"
-VERSION_DESCRIPTION = "🧠 Ragionamento del modello: nei Parametri scegli se il modello ragiona prima di rispondere. Spento è più veloce; vale per Ollama locale e Remote host."
+VERSION_DESCRIPTION = "📚 L'indice della Knowledge Base si vede: il banner dice sorgente, documenti, chunk e data, anche dopo un riavvio. Aprire una conversazione non reindicizza più. Chunk predefiniti 1200/200."
 
 # ============================================================================
 # PATHS
@@ -44,9 +44,19 @@ DEFAULT_MAX_TOKENS_ESTIMATE = 8000
 # DEFAULTS - RAG
 # ============================================================================
 
-DEFAULT_CHUNK_SIZE = 1000  # caratteri
+# v1.16.3 — l'embedder (multilingual-e5-small) legge al massimo 512 token per
+# chunk, circa 1.500-1.800 caratteri in italiano: quello che viene dopo non
+# entra nella ricerca. 1200 è il valore più grande che sui vault misurati non
+# perde niente; oltre 1600 più di un chunk su venti perde la coda.
+DEFAULT_CHUNK_SIZE = 1200  # caratteri
 DEFAULT_CHUNK_OVERLAP = 200  # caratteri
 DEFAULT_TOP_K_RESULTS = 5  # documenti per query
+
+# v1.16.3 — i limiti dei cursori nella barra laterale
+CHUNK_SIZE_MIN = 400
+CHUNK_SIZE_MAX = 1600
+CHUNK_OVERLAP_MAX = 400
+TOP_K_MAX = 15
 
 # v1.15.0 — Modello di embedding multilingua usato da ChromaDB
 # Override possibile via env var DEEPAIUG_EMBEDDING_MODEL.
