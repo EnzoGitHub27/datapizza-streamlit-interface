@@ -6,7 +6,7 @@
 > *"Non semplifica il pensare, ma lo allena."*
 > — Carmelo Quartarone, Innovation Senior Developer @ Cloudia Research
 
-[![Version](https://img.shields.io/badge/version-1.16.3-blue.svg)](https://github.com/EnzoGitHub27/datapizza-streamlit-interface/releases/tag/v1.16.3)
+[![Version](https://img.shields.io/badge/version-1.17.0-blue.svg)](https://github.com/EnzoGitHub27/datapizza-streamlit-interface/releases/tag/v1.17.0)
 [![Python](https://img.shields.io/badge/python-3.10+-green.svg)](https://python.org)
 [![Streamlit](https://img.shields.io/badge/streamlit-1.53-red.svg)](https://streamlit.io)
 [![License](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
@@ -65,6 +65,29 @@ Dalla 1.16.0 c'è un **ambiente ibrido**, **opzionale e spento per default**: pr
 
 ---
 
+### 📚 Novità v1.17.0 — Più indici insieme, e il menu degli indici già fatti
+
+Ogni vault, cartella o wiki ha **il suo indice**, e gli indici convivono: indicizzarne uno non cancella più gli altri. Nel pannello «📚 Knowledge Base» c'è un menu, **«Indice in uso»**, con gli indici già fatti:
+
+```
+🟣 Ferrolago_Brain · 80 doc · 392 chunk · 06/12
+📁 Rifugio_Monteluce · 4 doc · 4 chunk · 06/12
+```
+
+Ne scegli uno e fai subito le domande: **niente percorso da riscrivere, niente password, niente attesa**. Le risposte cercano solo nell'indice scelto. Sotto il menu ci sono le sue statistiche e due pulsanti, **🔄 Rifai** e **🗑️ Cancella**, tutti e due con conferma. Tutto quello che serve per indicizzare (tipo di sorgente, percorso, chunk, pulsante) sta nel riquadro richiudibile **«➕ Indicizza una sorgente nuova»**, chiuso se c'è almeno un indice.
+
+> **Gli indici già fatti restano: non c'è niente da rifare.** Al primo avvio con la 1.17.0 l'indice che hai compare nel menu e si interroga subito.
+>
+> **Gli indici fatti con la 1.17.0 serviranno così come sono** quando arriverà l'aggiornamento dei soli file cambiati (1.18.0): un vault grande si indicizza una volta sola, adesso.
+
+In più:
+
+- **rifare un indice non perde quello vecchio**: il nuovo prende il suo posto solo quando è completo; se interrompi, resta quello di prima;
+- **aprire una conversazione salvata** mette in uso l'indice della sua sorgente, se c'è; se non c'è lo dice, e non indicizza da sola;
+- un indice fatto con un altro modello degli embedding **non viene più cancellato in silenzio**: resta nel menu con «da rifare».
+
+Un limite da sapere: cancellando un indice lo spazio su disco non torna subito (ChromaDB lascia i suoi file). Dettagli nel CHANGELOG `[1.17.0]` e nel manuale (Cap. 9 e 14).
+
 ### 📚 Novità v1.16.3 — L'indice della Knowledge Base che si vede
 
 L'indice della Knowledge Base **resta su disco** fra un avvio e l'altro: non va rifatto ogni volta. Fino alla 1.16.2 l'Interface non lo faceva capire (dopo un riavvio il banner diceva «0 documenti») e lo rifaceva da sola aprendo una conversazione salvata. Ora:
@@ -81,7 +104,7 @@ L'indice della Knowledge Base **resta su disco** fra un avvio e l'altro: non va 
 | 2000 | 33–39% |
 | 3000 | 51–79% |
 
-**Gli indici già fatti continuano a funzionare; per usare i valori nuovi vanno rifatti.** Il tempo: un vault di 80 note a 1200/200 (392 chunk) si indicizza in 37 secondi a macchina fredda (i7, CPU; tre giri: 37,2 · 37,7 · 37,3 s). Si rifà ancora tutto ogni volta, e l'indice è uno solo: l'aggiornamento dei soli file cambiati e un indice per sorgente sono per la 1.17.0.
+**Gli indici già fatti continuano a funzionare; per usare i valori nuovi vanno rifatti.** Il tempo: un vault di 80 note a 1200/200 (392 chunk) si indicizza in 37 secondi a macchina fredda (i7, CPU; tre giri: 37,2 · 37,7 · 37,3 s). Si rifà ancora tutto ogni volta; nella 1.16.3 l'indice era uno solo (dalla 1.17.0 ce n'è uno per sorgente).
 
 Dettagli nel CHANGELOG `[1.16.3]` e nel manuale (Cap. 9 e 14).
 
@@ -330,7 +353,7 @@ Sistema completo per proteggere i tuoi documenti sensibili:
 
 ---
 
-## 🏗️ Architettura v1.16.3
+## 🏗️ Architettura v1.17.0
 
 ```
 datapizza-streamlit-interface/
@@ -371,8 +394,8 @@ datapizza-streamlit-interface/
 ├── rag/                      # 📁 Sistema RAG
 │   ├── models.py             # Document, Chunk
 │   ├── chunker.py            # TextChunker intelligente
-│   ├── vector_store.py       # ChromaDB + fallback
-│   ├── index_info.py         # v1.16.3: i dati dell'indice (sorgente, documenti, chunk, data)
+│   ├── vector_store.py       # ChromaDB + fallback; v1.17.0: un indice per sorgente
+│   ├── index_info.py         # v1.16.3: i dati dell'indice; v1.17.0: i nomi delle raccolte, il menu
 │   ├── manager.py            # KnowledgeBaseManager
 │   ├── embeddings.py         # v1.15.0: embedding multilingua e5, scelta del device
 │   ├── vault.py              # F3: detect, scan, parse canvas, update incrementale
@@ -383,7 +406,8 @@ datapizza-streamlit-interface/
 │       └── dokuwiki.py       # DokuWiki
 │
 ├── knowledge_base/           # 📁 Dati KB (generato a runtime)
-│   ├── vectorstore/          # ChromaDB wiki/vault
+│   ├── vectorstore/          # ChromaDB wiki/vault: una raccolta per sorgente (v1.17.0)
+│   ├── active_index.json     # v1.17.0: l'indice in uso
 │   ├── chat_kb_vectorstore/  # ⭐ NEW v1.14.0: ChromaDB chat-KB
 │   └── chat_kb_meta.json     # ⭐ NEW v1.14.0: timestamp ultima indicizzazione
 │
