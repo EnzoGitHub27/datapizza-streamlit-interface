@@ -578,7 +578,7 @@ def found_text(counts: Dict[str, int]) -> str:
     if counts.get("touched"):
         parts.append(_plural(counts["touched"], "toccato senza cambiare", "toccati senza cambiare"))
     if counts.get("half"):
-        parts.append(_plural(counts["half"], "rimasto a metà e rifatto", "rimasti a metà e rifatti"))
+        parts.append(_plural(counts["half"], "rimasto a metà e completato", "rimasti a metà e completati"))
     return ", ".join(parts)
 
 

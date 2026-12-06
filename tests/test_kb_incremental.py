@@ -978,7 +978,13 @@ def test_si_scrive_a_gruppi_di_file_con_i_chunk_ordinati_per_lunghezza(tmp_path,
     monkeypatch.setattr(incremental, "GROUP_CHUNKS", 24)
     manager = _manager(folder)
     real_begin = manager.vector_store.begin_index
-    blocks, progress = [], []
+    real_groups = incremental._groups
+    blocks, progress, groups = [], [], []
+
+    def spy_groups(documents, chunks, size):
+        for group in real_groups(documents, chunks, size):
+            groups.append([d.metadata["rel_path"] for d in group])
+            yield group
 
     def spy_begin(name):
         provisional = real_begin(name)
@@ -992,31 +998,81 @@ def test_si_scrive_a_gruppi_di_file_con_i_chunk_ordinati_per_lunghezza(tmp_path,
         def spy_modify(**kwargs):
             done = (kwargs.get("metadata") or {}).get("index_files_done")
             if done is not None:
-                progress.append((done, len(blocks)))
+                progress.append(done)
             real_modify(**kwargs)
 
         monkeypatch.setattr(provisional, "add", spy_add)
         monkeypatch.setattr(provisional, "modify", spy_modify)
         return provisional
 
+    monkeypatch.setattr(incremental, "_groups", spy_groups)
     monkeypatch.setattr(manager.vector_store, "begin_index", spy_begin)
     assert manager.index_documents()
     assert all(len(b) <= 4 for b in blocks)
-    # a ogni gruppo scritto si registra a che punto si è: i file fatti crescono
-    done = [d for d, _ in progress]
-    assert done[0] == 0 and done == sorted(done) and done[-1] == 6 and len(set(done)) >= 3
-    # dentro un gruppo i chunk vanno dal più lungo al più corto, e un file non sta in due gruppi
-    edges = [n for _, n in progress]
-    groups = [sum(blocks[a:b], []) for a, b in zip(edges, edges[1:]) if b > a]
-    assert len(groups) >= 2
-    seen_files = set()
-    for group in groups:
-        lengths = [length for _, length in group]
+    # a che punto si è lo si registra a ogni blocco scritto: i file finiti crescono fino a tutti
+    assert len(progress) >= len(blocks) and progress[0] == 0 and progress == sorted(progress)
+    assert progress[-1] == 6 and len(set(progress)) >= 3
+    # un file sta in un gruppo solo, e i gruppi hanno circa GROUP_CHUNKS chunk
+    assert len(groups) >= 2 and sorted(sum(groups, [])) == [f"nota_{i}.md" for i in range(6)]
+    written = [pair for block in blocks for pair in block]
+    for files in groups:
+        mine = [pair for pair in written if pair[0] in files]
+        assert len(mine) <= 24 or len(files) == 1
+        # dentro il gruppo i chunk vanno dal più lungo al più corto
+        lengths = [length for _, length in mine]
         assert lengths == sorted(lengths, reverse=True)
-        files = {rel for rel, _ in group}
-        assert not files & seen_files
-        seen_files |= files
-    assert seen_files == {f"nota_{i}.md" for i in range(6)}
+    # e i gruppi si scrivono uno dopo l'altro: prima tutto il primo, poi il secondo
+    order = [next(i for i, files in enumerate(groups) if rel in files) for rel, _ in written]
+    assert order == sorted(order)
+
+
+def test_un_file_rimasto_a_meta_si_completa_senza_rifare_i_chunk_che_ci_sono(tmp_path, monkeypatch):
+    # gruppi grandi: quando si interrompe quasi tutti i file sono a metà, come
+    # nella prova vera su Ferrolago (224 chunk scritti su 392, nessun file intero)
+    folder = _folder(tmp_path, "Vault_Finto", notes=8)
+    monkeypatch.setattr("rag.vector_store.EMBED_BATCH_SIZE", 4)
+    manager = _manager(folder)
+    real_begin = manager.vector_store.begin_index
+    with monkeypatch.context() as patch:
+        def begin_and_stop(index_name):
+            provisional = real_begin(index_name)
+            _stop_after(patch, provisional, 7, KeyboardInterrupt())
+            return provisional
+
+        patch.setattr(manager.vector_store, "begin_index", begin_and_stop)
+        with pytest.raises(KeyboardInterrupt):
+            manager.index_documents()
+
+    manager = _new_manager()
+    [item] = manager.list_interrupted()
+    assert item["chunk_count"] == 28
+    provisional = manager.vector_store.open_index(item["name"])
+    files, _, _ = incremental.scan_index(provisional)
+    halves = sorted(rel for rel, f in files.items() if f.half)
+    assert len(halves) >= 4, "quasi tutti i file sono a metà"
+    saved = set(provisional.get(include=["documents"])["documents"])
+    ids_saved = set(provisional.get()["ids"])
+
+    # uno dei file a metà cambia nel frattempo: quello si rifà da capo
+    _note(folder, halves[0], words=130, word="cambiata")
+    lost = _texts_of(provisional, halves[0])
+    already = len(_encoded())
+    plans = []
+    result = manager.resume_index(item["name"], plan_callback=lambda *a: plans.append(a))
+    assert result["status"] == "done"
+    encoded = _encoded()[already:]
+
+    manager = _new_manager()
+    collection = manager.vector_store.collection
+    rebuilt, stats = _rebuilt(folder, tmp_path, monkeypatch)
+    assert _stored(collection) == rebuilt
+    # i chunk già scritti non si ricalcolano (tranne quelli del file cambiato, buttati)
+    assert not set(encoded) & (saved - lost)
+    assert len(encoded) == stats["chunk_count"] - (len(saved) - len(lost))
+    assert plans[0][1] == len(encoded), "la stima è sui chunk che mancano davvero"
+    # e sono proprio quelli di prima, non riscritti
+    kept_ids = ids_saved & set(collection.get()["ids"])
+    assert len(kept_ids) >= len(saved) - len(lost)
 
 
 def test_i_testi_del_riepilogo():
@@ -1026,7 +1082,7 @@ def test_i_testi_del_riepilogo():
     one = {"new": 1, "changed": 1, "removed": 2, "unchanged": 1, "touched": 1, "half": 2}
     assert index_info.update_summary(one, 1, 125, reused=3) == (
         "1 nuovo, 1 cambiato, 2 tolti, 1 invariato, 1 toccato senza cambiare, "
-        "2 rimasti a metà e rifatti · 1 chunk ricalcolato in 2 min 05 s, 3 riusati da file uguali")
+        "2 rimasti a metà e completati · 1 chunk ricalcolato in 2 min 05 s, 3 riusati da file uguali")
     assert index_info.update_summary({"removed": 1, "unchanged": 5}, 0, 0.2) == (
         "0 nuovi, 0 cambiati, 1 tolto, 5 invariati · nessun chunk ricalcolato")
     assert index_info.nothing_to_update_text(2929) == "Niente da aggiornare: 2.929 file invariati"

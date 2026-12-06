@@ -404,8 +404,10 @@ def _render_interrupted(kb_manager, entries: list):
             _container.info("⏳ " + text.replace(" interrotta", " in corso in un'altra scheda") + ".")
             continue
         has_index = any(e["name"] == item["final"] for e in entries)
+        saved = int(item.get("chunk_count") or 0)
         _container.warning(
             f"⏸️ {text}. Quello che era già scritto è salvato"
+            + (f" ({index_info.thousands(saved)} chunk)" if saved else "")
             + (": l'indice di prima resta in uso finché non finisce." if has_index else ".")
         )
         if _container.button(

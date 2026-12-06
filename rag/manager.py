@@ -226,7 +226,7 @@ class KnowledgeBaseManager:
     def _fill(self, provisional, name, building, progress_callback, plan_callback, resumed: bool) -> bool:
         """
         Riempie la provvisoria con quello che le manca e, se alla fine è
-        completa, la mette al posto dell'indice. A ogni gruppo di file scritto
+        completa, la mette al posto dell'indice. A ogni blocco scritto
         registra a che punto è: se si interrompe, quello che c'è resta e si
         riprende da lì.
         """
@@ -286,7 +286,7 @@ class KnowledgeBaseManager:
                 provisional, plan, get_embeddings_helper(),
                 batch_size=_vector_store.EMBED_BATCH_SIZE,
                 progress_callback=_batch_cb,
-                on_group=lambda o: store.write_info(provisional, _progress_info(o)),
+                on_progress=lambda o: store.write_info(provisional, _progress_info(o)),
                 subtract_over=False,
             )
         except Exception as e:  # noqa: BLE001

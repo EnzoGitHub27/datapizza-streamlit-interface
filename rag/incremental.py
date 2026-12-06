@@ -16,7 +16,9 @@
 #   - cambiato: impronta diversa: si tolgono tutti i suoi chunk, per rel_path
 #     e non per ID, e si rimettono;
 #   - a metà: nell'indice ha meno chunk di quelli dichiarati (file_chunks), o
-#     chunk con impronte diverse: una scrittura interrotta. Si rifà.
+#     chunk con impronte diverse: una scrittura interrotta. Se il file nel
+#     frattempo non è cambiato si scrivono solo i chunk che mancano, altrimenti
+#     si rifà: non resta mai con metà dei chunk.
 #
 # Si scrive a gruppi di file (GROUP_CHUNKS chunk circa), con i chunk ordinati
 # per lunghezza dentro il gruppo: ogni gruppo scritto è lavoro salvato.
@@ -45,10 +47,11 @@ DELETE_SLICE = 50
 class IndexedFile:
     """Che cosa c'è nell'indice di un file: ricavato dai metadati dei suoi chunk."""
 
-    __slots__ = ("count", "expected", "stats", "hashes")
+    __slots__ = ("count", "expected", "stats", "hashes", "indexes")
 
     def __init__(self):
         self.count = 0
+        self.indexes = set()    # i numeri dei chunk che ci sono
         self.expected = set()   # i valori di file_chunks visti (vuoto negli indici della 1.17.0)
         self.stats = set()      # (dimensione, data in nanosecondi)
         self.hashes = set()
@@ -90,6 +93,7 @@ def scan_index(collection, progress: Callable[[int, int], None] = None):
             if item is None:
                 item = files[rel_path] = IndexedFile()
             item.count += 1
+            item.indexes.add(meta.get("chunk_index"))
             item.hashes.add(file_hash)
             item.stats.add((meta.get("file_size"), meta.get("file_mtime_ns")))
             if meta.get(FILE_CHUNKS_FIELD) is not None:
@@ -127,6 +131,7 @@ class Plan:
         self.reusable_chunks = 0           # chunk di file nuovi uguali a un file che c'è già
         self.without_data = 0
         self.by_hash: Dict[str, str] = {}  # impronta → un file completo dell'indice che ce l'ha
+        self.completed = set()             # file a metà a cui basta aggiungere i chunk che mancano
 
     @property
     def to_write(self) -> List[Document]:
@@ -212,6 +217,15 @@ def make_plan(collection, adapter, chunker, scan_progress: Callable[[int, int], 
                 plan.reusable_chunks += len(chunks)  # rinominato, spostato, o una copia
         elif item.half:
             plan.half.append(document)
+            if (item.file_hash == document.metadata.get("file_hash")
+                    and item.stats == {(size, mtime_ns)}
+                    and item.expected == {len(chunks)}
+                    and len(item.indexes) == item.count):
+                # il file è quello di quando la scrittura si è interrotta: i
+                # chunk che ci sono restano, si scrivono solo quelli che mancano
+                plan.completed.add(rel_path)
+                plan.kept_chunks += item.count
+                chunks = [c for c in chunks if c.chunk_index not in item.indexes]
         elif item.file_hash == document.metadata.get("file_hash"):
             plan.touched.append(document)
             plan.kept_chunks += item.count
@@ -227,7 +241,7 @@ class Outcome:
     """Che cosa ha fatto apply_plan."""
 
     def __init__(self):
-        self.files_done = 0     # file scritti per intero
+        self.files_done = 0     # file scritti per intero (si aggiorna a ogni blocco)
         self.computed = 0       # chunk con l'embedding calcolato
         self.reused = 0         # chunk scritti riusando un vettore che c'era già
         self.seconds = 0.0      # embedding e scrittura dei chunk calcolati
@@ -340,7 +354,7 @@ def apply_plan(
     helper,
     batch_size: int = 32,
     progress_callback: Callable[[str, float], None] = None,
-    on_group: Callable[[Outcome], None] = None,
+    on_progress: Callable[[Outcome], None] = None,
     subtract_over: bool = True,
 ) -> Outcome:
     """
@@ -352,7 +366,8 @@ def apply_plan(
       3. i file spariti: si tolgono per ultimi, così un file rinominato può
          ancora prestare i suoi vettori.
     Se viene interrotto, quello che ha scritto resta; il file che era a metà
-    si riconosce al giro dopo (vedi IndexedFile.half).
+    si riconosce al giro dopo (vedi IndexedFile.half). `on_progress` viene
+    chiamata dopo ogni blocco scritto, per registrare a che punto si è.
 
     Gli errori di ChromaDB e dell'embedder non li ferma: li gestisce chi chiama.
     """
@@ -371,7 +386,7 @@ def apply_plan(
         # via i chunk vecchi dei file cambiati (dei file a metà il conto degli
         # «oltre il limite» non si sa a che versione si riferisce: non si toglie)
         old_changed = [r for r in rel_paths if r in replaced]
-        old_halves = [r for r in rel_paths if r in halves]
+        old_halves = [r for r in rel_paths if r in halves and r not in plan.completed]
         if old_changed:
             _delete_files(collection, old_changed, helper, outcome, subtract_over)
         if old_halves:
@@ -379,6 +394,7 @@ def apply_plan(
 
         chunks = [c for r in rel_paths for c in plan.chunks[r]]
         chunks.sort(key=lambda c: len(c.text), reverse=True)
+        missing_of = {r: len(plan.chunks[r]) for r in rel_paths}
         for batch in _slices(chunks, batch_size):
             texts = [c.text for c in batch]
             add_kwargs = {
@@ -403,6 +419,13 @@ def apply_plan(
             outcome.reused += len(batch) - fresh
             done += len(batch)
             done_chars += sum(len(t) for t in texts)
+            for chunk in batch:
+                rel_path = chunk.document.metadata["rel_path"]
+                missing_of[rel_path] -= 1
+                if missing_of[rel_path] == 0:
+                    outcome.files_done += 1
+            if on_progress:
+                on_progress(outcome)
             if progress_callback:
                 status = f"🧮 Embedding: {done}/{total} chunk"
                 if done < total:
@@ -411,9 +434,6 @@ def apply_plan(
                     status += f" · mancano {format_remaining(remaining)}"
                 progress_callback(status, done / max(total, 1))
         outcome.over_added += _count_over(helper, [c.text for c in chunks], outcome)
-        outcome.files_done += len(group)
-        if on_group:
-            on_group(outcome)
 
     for document in plan.touched:
         rel_path = document.metadata["rel_path"]
