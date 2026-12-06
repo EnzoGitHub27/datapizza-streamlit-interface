@@ -158,6 +158,7 @@ from ui import (
     inject_scroll_to_bottom,
 )
 from ui.sidebar.kb_panel import render_kb_panel
+from rag.index_info import banner_text as kb_banner_text  # v1.16.3
 from ui.sidebar.annona_panel import render_annona_panel  # v1.16.0 P7
 from core import annona_bridge  # v1.16.0 P8
 from ui.sidebar import render_socratic_mode_settings
@@ -667,11 +668,9 @@ elif st.session_state.get("use_knowledge_base"):
     kb_manager: KnowledgeBaseManager = st.session_state.get("kb_manager")
     if kb_manager and kb_manager.is_indexed():
         stats = kb_manager.get_stats()
-        st.success(
-            f"📚 **Knowledge Base ATTIVA** - "
-            f"{stats.get('document_count', 0)} documenti | "
-            f"{stats.get('chunk_count', 0)} chunks"
-        )
+        # v1.16.3 — che cosa c'è nell'indice: sorgente, documenti e chunk,
+        # data e parametri (il percorso intero è nella barra laterale)
+        st.success(f"📚 **Knowledge Base ATTIVA** · {kb_banner_text(stats)}")
     else:
         st.warning("📚 Knowledge Base attivata ma non indicizzata. Configura una cartella nella sidebar.")
 else:
