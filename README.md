@@ -6,7 +6,7 @@
 > *"Non semplifica il pensare, ma lo allena."*
 > — Carmelo Quartarone, Innovation Senior Developer @ Cloudia Research
 
-[![Version](https://img.shields.io/badge/version-1.16.2-blue.svg)](https://github.com/EnzoGitHub27/datapizza-streamlit-interface/releases/tag/v1.16.2)
+[![Version](https://img.shields.io/badge/version-1.16.3-blue.svg)](https://github.com/EnzoGitHub27/datapizza-streamlit-interface/releases/tag/v1.16.3)
 [![Python](https://img.shields.io/badge/python-3.10+-green.svg)](https://python.org)
 [![Streamlit](https://img.shields.io/badge/streamlit-1.53-red.svg)](https://streamlit.io)
 [![License](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
@@ -64,6 +64,26 @@ Dalla 1.16.0 c'è un **ambiente ibrido**, **opzionale e spento per default**: pr
 - ♻️ **Architettura modulare** - Codice organizzato in packages
 
 ---
+
+### 📚 Novità v1.16.3 — L'indice della Knowledge Base che si vede
+
+L'indice della Knowledge Base **resta su disco** fra un avvio e l'altro: non va rifatto ogni volta. Fino alla 1.16.2 l'Interface non lo faceva capire (dopo un riavvio il banner diceva «0 documenti») e lo rifaceva da sola aprendo una conversazione salvata. Ora:
+
+- **il banner dice che cosa c'è nell'indice**, anche dopo un riavvio: «📚 Knowledge Base ATTIVA · Ferrolago_Brain · 80 documenti | 229 chunks · indice del 05/12 16:38 · chunk 2000/200»;
+- **aprire una conversazione non reindicizza più**: se l'indice è della stessa cartella si usa com'è, altrimenti un avviso lo dice e il pulsante resta a te;
+- **la barra dell'indicizzazione avanza** a ogni blocco di 32 chunk, con il tempo che manca; prima di sostituire l'indice di un'altra sorgente una riga avvisa;
+- **chunk predefiniti 1200/200** (erano 1000/200), cursori 400–1600 e 0–400, «Documenti per query» fino a 15. L'embedder legge al massimo 512 token per chunk, circa 1.500–1.800 caratteri in italiano: quello che viene dopo non entra nella ricerca. Dopo ogni indicizzazione l'Interface dice quanti chunk superano il limite.
+
+| Dimensione dei chunk | Chunk oltre il limite dell'embedder (due vault, misurato sul mio portatile, 06/12/2026) |
+|---|---|
+| 800, 1000, 1200 | nessuno |
+| 1500 | 4–5% |
+| 2000 | 33–39% |
+| 3000 | 51–79% |
+
+**Gli indici già fatti continuano a funzionare; per usare i valori nuovi vanno rifatti.** Il tempo: un vault di 80 note a 1200/200 (392 chunk) si indicizza in 37 secondi a macchina fredda (i7, CPU; tre giri: 37,2 · 37,7 · 37,3 s). Si rifà ancora tutto ogni volta, e l'indice è uno solo: l'aggiornamento dei soli file cambiati e un indice per sorgente sono per la 1.17.0.
+
+Dettagli nel CHANGELOG `[1.16.3]` e nel manuale (Cap. 9 e 14).
 
 ### 🧠 Novità v1.16.2 — Il ragionamento del modello
 
@@ -310,7 +330,7 @@ Sistema completo per proteggere i tuoi documenti sensibili:
 
 ---
 
-## 🏗️ Architettura v1.16.2
+## 🏗️ Architettura v1.16.3
 
 ```
 datapizza-streamlit-interface/
@@ -352,6 +372,7 @@ datapizza-streamlit-interface/
 │   ├── models.py             # Document, Chunk
 │   ├── chunker.py            # TextChunker intelligente
 │   ├── vector_store.py       # ChromaDB + fallback
+│   ├── index_info.py         # v1.16.3: i dati dell'indice (sorgente, documenti, chunk, data)
 │   ├── manager.py            # KnowledgeBaseManager
 │   ├── embeddings.py         # v1.15.0: embedding multilingua e5, scelta del device
 │   ├── vault.py              # F3: detect, scan, parse canvas, update incrementale

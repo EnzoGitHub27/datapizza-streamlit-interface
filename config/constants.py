@@ -8,9 +8,9 @@ from pathlib import Path
 # VERSIONE
 # ============================================================================
 
-VERSION = "1.16.2"
+VERSION = "1.16.3"
 VERSION_STRING = f"v{VERSION}"
-VERSION_DESCRIPTION = "🧠 Ragionamento del modello: nei Parametri scegli se il modello ragiona prima di rispondere. Spento è più veloce; vale per Ollama locale e Remote host."
+VERSION_DESCRIPTION = "📚 L'indice della Knowledge Base si vede: il banner dice sorgente, documenti, chunk e data, anche dopo un riavvio. Aprire una conversazione non reindicizza più. Chunk predefiniti 1200/200."
 
 # ============================================================================
 # PATHS
