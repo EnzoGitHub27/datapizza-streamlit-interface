@@ -158,6 +158,7 @@ from ui import (
     inject_scroll_to_bottom,
 )
 from ui.sidebar.kb_panel import render_kb_panel
+from ui.sidebar.knowledge_base import conversation_kb_fields  # v1.17.0
 from rag.index_info import banner_text as kb_banner_text  # v1.16.3
 from ui.sidebar.annona_panel import render_annona_panel  # v1.16.0 P7
 from core import annona_bridge  # v1.16.0 P8
@@ -325,7 +326,8 @@ def _save_current_conversation():
         tokens_estimate=st.session_state.get("total_tokens_estimate", 0),
         kb_settings={
             "use_knowledge_base": st.session_state.get("use_knowledge_base", False),
-            "kb_folder_path": st.session_state.get("kb_folder_path", ""),
+            # v1.17.0 — la cartella e la raccolta dell'indice in uso
+            **conversation_kb_fields(),
             "kb_extensions": st.session_state.get("kb_extensions", []),
             "kb_recursive": st.session_state.get("kb_recursive", True),
             "kb_chunk_size": st.session_state.get("kb_chunk_size", DEFAULT_CHUNK_SIZE),
@@ -668,11 +670,19 @@ elif st.session_state.get("use_knowledge_base"):
     kb_manager: KnowledgeBaseManager = st.session_state.get("kb_manager")
     if kb_manager and kb_manager.is_indexed():
         stats = kb_manager.get_stats()
-        # v1.16.3 — che cosa c'è nell'indice: sorgente, documenti e chunk,
-        # data e parametri (il percorso intero è nella barra laterale)
-        st.success(f"📚 **Knowledge Base ATTIVA** · {kb_banner_text(stats)}")
+        if stats.get("stale"):
+            # v1.17.0 — fatto con un altro modello degli embedding: non si
+            # azzera più in silenzio, e finché non si rifà non si interroga
+            st.warning(
+                f"📚 Knowledge Base attivata, ma l'indice in uso è da rifare · "
+                f"{kb_banner_text(stats)}. Rifallo dalla barra laterale, o scegline un altro."
+            )
+        else:
+            # v1.16.3 — che cosa c'è nell'indice in uso: sorgente, documenti e
+            # chunk, data e parametri (il percorso intero è nella barra laterale)
+            st.success(f"📚 **Knowledge Base ATTIVA** · {kb_banner_text(stats)}")
     else:
-        st.warning("📚 Knowledge Base attivata ma non indicizzata. Configura una cartella nella sidebar.")
+        st.warning("📚 Knowledge Base attivata ma non indicizzata. Indicizza una sorgente nella sidebar.")
 else:
     if NEWS_BANNER_ENABLED:
         st.info(f"✨ **Novità {NEWS_BANNER_VERSION}**: {NEWS_BANNER_TEXT}")

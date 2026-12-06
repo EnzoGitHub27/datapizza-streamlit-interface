@@ -1,7 +1,8 @@
 # rag/vector_store.py
-# DeepAiUG v1.15.0 - Vector Store per RAG (embedding multilingua)
+# DeepAiUG v1.17.0 - Vector Store per RAG: un indice per sorgente
 # ============================================================================
 
+import json
 import time
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Callable
@@ -23,7 +24,18 @@ from config import KNOWLEDGE_BASE_DIR, DEFAULT_TOP_K_RESULTS
 # resta quello del blocco unico da 500 (misurato su Ferrolago: 31,8 s contro
 # 30-31 s; in ordine di documento sarebbero 38 s, per il riempimento).
 EMBED_BATCH_SIZE = 32
-COLLECTION_NAME = "wiki_knowledge_base"
+# v1.17.0 — la raccolta unica di prima: si adotta così com'è (vedi list_indexes)
+COLLECTION_NAME = index_info.LEGACY_COLLECTION
+# v1.17.0 — l'indice in uso è una preferenza, in un file piccolo accanto a
+# vectorstore/: deve restare fra un avvio e l'altro, e non è un dato di un
+# indice (metterla nei metadati vorrebbe dire scrivere su più raccolte a ogni
+# cambio). Se manca o indica un indice che non c'è più, vale il più recente.
+ACTIVE_INDEX_FILE = "active_index.json"
+# Le raccolte provvisorie rimaste da un'indicizzazione interrotta si tolgono
+# all'avvio: una volta per processo e per cartella, non a ogni scheda del
+# browser (una scheda nuova non deve togliere la provvisoria di un'altra che
+# sta indicizzando).
+_cleaned_paths = set()
 # v1.16.3 — per un indice fatto prima della 1.16.3 i documenti si contano una
 # volta dai metadati dei chunk, a pagine di questa misura
 _LEGACY_SCAN_PAGE = 5000
@@ -31,22 +43,24 @@ _LEGACY_SCAN_PAGE = 5000
 
 class SimpleVectorStore:
     """
-    Vector store semplificato con ChromaDB e fallback in memoria.
-    
-    Usa ChromaDB se disponibile per persistenza e ricerca semantica,
-    altrimenti fallback a ricerca keyword-based in memoria.
-    
+    Gli indici della Knowledge Base in ChromaDB, con fallback in memoria.
+
+    v1.17.0 — ogni sorgente ha la sua raccolta (rag/index_info.py dà i nomi);
+    `collection` è l'indice in uso, quello in cui si cerca. Il registro degli
+    indici sono le raccolte stesse con i loro metadati.
+
     Attributes:
         persist_path: Percorso per persistenza ChromaDB
         use_chromadb: Se True, usa ChromaDB
-        collection: Collezione ChromaDB
+        collection: La raccolta dell'indice in uso (None se non ce n'è)
+        active_name: Il nome della raccolta in uso
         chunks: Lista chunks (fallback in memoria)
     """
-    
+
     def __init__(self, persist_path: str = None):
         """
         Inizializza il vector store.
-        
+
         Args:
             persist_path: Percorso per persistenza (default: knowledge_base/vectorstore)
         """
@@ -55,21 +69,27 @@ class SimpleVectorStore:
         self.embeddings: List[List[float]] = []
         self.use_chromadb = False
         self.collection = None
+        self.active_name: Optional[str] = None
+        self.active_stale = False
         self.client = None
         # v1.16.1 — il messaggio se il modello degli embedding non si carica:
         # allora la KB non si usa e non si tocca (niente altro embedding)
         self.embedding_error: Optional[str] = None
         # v1.16.3 — i dati dell'indice quando ChromaDB non c'è (store in memoria)
         self._memory_index_info: Dict[str, Any] = {}
+        # v1.17.0 — che cosa dire se l'indice in uso è stato rifatto o
+        # cancellato da un'altra scheda del browser
+        self.index_changed: Optional[str] = None
         self._init_store()
-    
+
     def _init_store(self):
         """
-        Inizializza ChromaDB se disponibile.
+        Apre ChromaDB se disponibile e sceglie l'indice in uso.
 
-        v1.15.0 — usa embedding_function multilingua (e5-small) e gestisce
-        la migrazione automatica delle collection costruite con un modello
-        di embedding diverso (ricreazione → re-indicizzazione richiesta).
+        v1.17.0 — qui non si crea e non si cancella nessuna raccolta. Fino
+        alla 1.16.3 una raccolta fatta con un altro modello degli embedding
+        veniva azzerata in silenzio: ora resta, e l'indice risulta «da rifare»
+        (vedi list_indexes).
         """
         try:
             import chromadb
@@ -77,8 +97,8 @@ class SimpleVectorStore:
             # Crea directory se non esiste
             Path(self.persist_path).mkdir(parents=True, exist_ok=True)
 
-            # v1.16.1 — senza il modello configurato non si apre né si
-            # ricrea niente: la collection sul disco resta com'è
+            # v1.16.1 — senza il modello configurato non si apre niente: le
+            # raccolte sul disco restano come sono
             self.embedding_error = embedding_unavailable()
             if self.embedding_error:
                 self.use_chromadb = False
@@ -86,41 +106,9 @@ class SimpleVectorStore:
                 return
 
             self.client = chromadb.PersistentClient(path=self.persist_path)
-
-            embedding_fn = get_embedding_function()
-            active_tag = get_active_model_tag()
-
-            # Migrazione: se la collection esistente è stata costruita con un
-            # modello diverso (o nessuno tracciato = collection legacy
-            # pre-v1.15.0, presumibilmente MiniLM-L6 inglese), ricreala —
-            # i vettori sarebbero in spazi vettoriali diversi e il retrieval
-            # restituirebbe risultati casuali.
-            try:
-                existing = self.client.get_collection(name=COLLECTION_NAME)
-                stored_tag = (existing.metadata or {}).get("embedding_model")
-                if stored_tag != active_tag:
-                    legacy_label = stored_tag or "<legacy/sconosciuto>"
-                    print(
-                        f"⚠️ Embedding model cambiato ({legacy_label} → {active_tag}). "
-                        f"Reset collection '{COLLECTION_NAME}' — re-indicizzazione richiesta."
-                    )
-                    self.client.delete_collection(COLLECTION_NAME)
-            except Exception:
-                # Collection non esistente: ok, verrà creata sotto
-                pass
-
-            collection_kwargs = {
-                "name": COLLECTION_NAME,
-                "metadata": {
-                    "description": "Knowledge Base for Wiki RAG",
-                    "embedding_model": active_tag,
-                },
-            }
-            if embedding_fn is not None:
-                collection_kwargs["embedding_function"] = embedding_fn
-
-            self.collection = self.client.get_or_create_collection(**collection_kwargs)
             self.use_chromadb = True
+            self._cleanup_provisional()
+            self._select(self._read_active())
 
         except ImportError:
             print("⚠️ ChromaDB non installato. Usando store in memoria. "
@@ -131,7 +119,7 @@ class SimpleVectorStore:
             print(f"⚠️ Errore inizializzazione ChromaDB: {e}. "
                   "Usando store in memoria.")
             self.use_chromadb = False
-    
+
     def ready(self) -> bool:
         """v1.16.1 — True se si può usare la KB; se il modello non c'era,
         riprova ad aprirla (il modello può essere tornato)."""
@@ -139,11 +127,310 @@ class SimpleVectorStore:
             self._init_store()
         return not self.embedding_error
 
+    # ------------------------------------------------------------------
+    # v1.17.0 — gli indici: l'elenco, quello in uso, rifare, cancellare
+    # ------------------------------------------------------------------
+
+    def _base_metadata(self) -> Dict[str, Any]:
+        return {
+            "description": "Knowledge Base for Wiki RAG",
+            "embedding_model": get_active_model_tag(),
+        }
+
+    def _active_file(self) -> Path:
+        return Path(self.persist_path).parent / ACTIVE_INDEX_FILE
+
+    def _read_active(self) -> Optional[str]:
+        try:
+            return json.loads(self._active_file().read_text(encoding="utf-8")).get("active")
+        except (OSError, ValueError, AttributeError):
+            return None
+
+    def _write_active(self, name: Optional[str]):
+        try:
+            if name:
+                self._active_file().write_text(
+                    json.dumps({"active": name}, ensure_ascii=False), encoding="utf-8"
+                )
+            else:
+                self._active_file().unlink(missing_ok=True)
+        except OSError as e:
+            print(f"⚠️ Indice in uso non ricordato: {e}")
+
+    def _names(self) -> List[str]:
+        return [c.name for c in self.client.list_collections()]
+
+    def _fresh(self, name: Optional[str]):
+        """La raccolta `name` riletta da ChromaDB (senza funzione degli embedding), o None."""
+        return next((c for c in self.client.list_collections() if c.name == name), None)
+
+    def _delete_if_exists(self, name: str):
+        if name in self._names():
+            self.client.delete_collection(name)
+
+    def _cleanup_provisional(self):
+        """
+        All'avvio: le raccolte provvisorie rimaste da un'indicizzazione
+        interrotta si tolgono. Una provvisoria completa (i dati dell'indice
+        già scritti: l'app si è fermata proprio durante lo scambio) non si
+        butta, prende il posto che le spettava.
+        """
+        if self.persist_path in _cleaned_paths:
+            return
+        _cleaned_paths.add(self.persist_path)
+        try:
+            collections = self.client.list_collections()
+            names = {c.name for c in collections}
+            for col in collections:
+                if not col.name.endswith(index_info.TMP_SUFFIX):
+                    continue
+                final = col.name[: -len(index_info.TMP_SUFFIX)]
+                complete = (col.metadata or {}).get(index_info.META_PREFIX + "at")
+                if complete and final not in names:
+                    col.modify(name=final)
+                    print(f"ℹ️ Indice «{final}» completato dopo un'interruzione.")
+                else:
+                    self.client.delete_collection(col.name)
+                    print(f"ℹ️ Tolta una raccolta provvisoria rimasta: {col.name}")
+        except Exception as e:
+            print(f"⚠️ Raccolte provvisorie non controllate: {e}")
+
+    def list_indexes(self) -> List[Dict[str, Any]]:
+        """
+        Gli indici che ci sono, dal più recente. Si ricava da ChromaDB, così
+        non può restare vecchio; costa poco: i metadati e il numero dei chunk
+        di ogni raccolta, mai i chunk.
+
+        Ogni voce: name (la raccolta), info (i dati dell'indice), chunk_count,
+        document_count, embedding_model, stale (fatto con un altro modello
+        degli embedding: «da rifare»), legacy (la raccolta di prima della
+        1.17.0, adottata con il suo nome).
+
+        La raccolta di prima (wiki_knowledge_base) si adotta lasciandole il
+        nome: se ha la sorgente registrata è l'indice di quella sorgente,
+        altrimenti resta come «indice precedente (sorgente non registrata)».
+        Per un indice senza il numero dei documenti (fatto prima della 1.16.3)
+        lo si conta UNA volta dai «source» dei chunk e lo si registra.
+        """
+        if not self.ready():
+            return []
+        if not (self.use_chromadb and self.client):
+            if not self.chunks:
+                return []
+            info = dict(self._memory_index_info)
+            return [{
+                "name": "memoria", "info": info, "chunk_count": len(self.chunks),
+                "document_count": int(info.get("documents", 0) or 0),
+                "embedding_model": None, "stale": False, "legacy": False,
+            }]
+        entries = []
+        active_tag = get_active_model_tag()
+        try:
+            collections = self.client.list_collections()
+        except Exception as e:
+            print(f"⚠️ Elenco degli indici non leggibile: {e}")
+            return []
+        for col in collections:
+            if not index_info.is_index_collection(col.name):
+                continue
+            try:
+                metadata = col.metadata or {}
+                count = col.count()
+                info = index_info.from_metadata(metadata)
+                if count == 0 and not index_info.is_recorded(info):
+                    continue  # una raccolta vuota lasciata da una versione di prima
+                adopted = {}
+                if "documents" not in info and count > 0:
+                    adopted["documents"] = self._count_legacy_documents(col)
+                if index_info.is_recorded(info) and "key" not in info:
+                    # un indice fatto con la 1.16.3: gli si aggiungono, una
+                    # volta, la chiave e il tipo di vault (per l'icona)
+                    adopted.update(index_info.adoption_fields(info))
+                if adopted:
+                    info.update(adopted)
+                    col.modify(metadata={**metadata, **index_info.to_metadata(info)})
+                entries.append({
+                    "name": col.name,
+                    "info": info,
+                    "chunk_count": count,
+                    "document_count": int(info.get("documents", 0) or 0),
+                    "embedding_model": metadata.get("embedding_model"),
+                    "stale": metadata.get("embedding_model") != active_tag,
+                    "legacy": col.name == index_info.LEGACY_COLLECTION,
+                })
+            except Exception as e:
+                print(f"⚠️ Indice «{col.name}» non leggibile: {e}")
+        # dal più recente; quelli senza data in fondo
+        entries.sort(key=lambda e: str(e["info"].get("at") or ""), reverse=True)
+        return entries
+
+    def _select(self, name: Optional[str], entries: Optional[List[Dict[str, Any]]] = None) -> bool:
+        """Mette in uso l'indice `name`; se non c'è, il più recente; se non ce ne sono, nessuno."""
+        if not (self.use_chromadb and self.client):
+            return False
+        entries = self.list_indexes() if entries is None else entries
+        entry = next((e for e in entries if e["name"] == name), None) or (entries[0] if entries else None)
+        if entry is None:
+            self.collection, self.active_name, self.active_stale = None, None, False
+            return False
+        try:
+            if entry["stale"]:
+                # fatto con un altro modello: si apre senza la funzione degli
+                # embedding di adesso, solo per contarlo e poterlo cancellare
+                collection = self._fresh(entry["name"])
+                if collection is None:
+                    raise LookupError(entry["name"])
+            else:
+                kwargs = {"name": entry["name"]}
+                embedding_fn = get_embedding_function()
+                if embedding_fn is not None:
+                    kwargs["embedding_function"] = embedding_fn
+                collection = self.client.get_collection(**kwargs)
+        except Exception as e:
+            print(f"⚠️ Indice «{entry['name']}» non apribile: {e}")
+            self.collection, self.active_name, self.active_stale = None, None, False
+            return False
+        self.collection = collection
+        self.active_name = entry["name"]
+        self.active_stale = bool(entry["stale"])
+        return entry["name"] == name
+
+    def use_index(self, name: str) -> bool:
+        """Mette in uso un indice e se lo ricorda per il prossimo avvio."""
+        if not self.ready() or not (self.use_chromadb and self.client):
+            return False
+        found = self._select(name)
+        if found:
+            self._write_active(name)
+        return found
+
+    def active_entry(self) -> Optional[Dict[str, Any]]:
+        """La voce dell'indice in uso (None se non ce n'è)."""
+        entries = self.list_indexes()
+        if not (self.use_chromadb and self.client):
+            return entries[0] if entries else None
+        return next((e for e in entries if e["name"] == self.active_name), None)
+
+    def check_active(self):
+        """
+        v1.17.0 — Due schede del browser hanno ciascuna la sua raccolta in
+        mano. Se un'altra scheda ha rifatto o cancellato l'indice in uso, la
+        raccolta in mano non esiste più: si rilegge l'elenco e si lascia un
+        messaggio chiaro (index_changed) invece di un errore di ChromaDB.
+        """
+        if not (self.use_chromadb and self.client) or self.embedding_error:
+            return
+        if self.collection is None:
+            # un indice può essere nato in un'altra scheda
+            self._select(self._read_active())
+            return
+        try:
+            self.collection.count()
+            return
+        except Exception:
+            pass
+        lost = self.active_name
+        entries = self.list_indexes()
+        if any(e["name"] == lost for e in entries):
+            self._select(lost, entries)
+            self.index_changed = (
+                "ℹ️ L'indice in uso è stato rifatto da un'altra scheda: ora uso quello nuovo."
+            )
+        else:
+            self._select(self._read_active(), entries)
+            now = self.active_entry()
+            self.index_changed = (
+                "ℹ️ L'indice che era in uso non c'è più (cancellato o rifatto da un'altra scheda). "
+                + (f"Ora è in uso «{index_info.entry_name(now)}»." if now else "Non c'è nessun indice.")
+            )
+
+    def _default_collection(self):
+        """
+        Chi usa lo store da solo, senza KnowledgeBaseManager e senza un indice
+        in uso (i test, uno script), scrive come prima della 1.17.0 nella
+        raccolta wiki_knowledge_base, che poi è un indice come gli altri.
+        """
+        try:
+            kwargs = {"name": COLLECTION_NAME, "metadata": self._base_metadata()}
+            embedding_fn = get_embedding_function()
+            if embedding_fn is not None:
+                kwargs["embedding_function"] = embedding_fn
+            self.collection = self.client.get_or_create_collection(**kwargs)
+            self.active_name, self.active_stale = COLLECTION_NAME, False
+            return self.collection
+        except Exception as e:
+            print(f"❌ Raccolta non creata: {e}")
+            return None
+
+    def begin_index(self, name: str):
+        """
+        Apre la raccolta provvisoria in cui si costruisce (o si rifà) l'indice
+        `name`. L'indice che c'è già non viene toccato finché commit_index non
+        mette la provvisoria al suo posto.
+        """
+        if not self.ready() or not (self.use_chromadb and self.client):
+            return None
+        tmp_name = name + index_info.TMP_SUFFIX
+        try:
+            self._delete_if_exists(tmp_name)  # rimasta da un tentativo fallito
+            kwargs = {"name": tmp_name, "metadata": self._base_metadata()}
+            embedding_fn = get_embedding_function()
+            if embedding_fn is not None:
+                kwargs["embedding_function"] = embedding_fn
+            return self.client.create_collection(**kwargs)
+        except Exception as e:
+            print(f"❌ Raccolta provvisoria non creata: {e}")
+            return None
+
+    def abort_index(self, provisional):
+        """Butta la raccolta provvisoria: l'indice di prima resta com'era."""
+        try:
+            self.client.delete_collection(provisional.name)
+        except Exception as e:
+            print(f"⚠️ Raccolta provvisoria non tolta (lo sarà al prossimo avvio): {e}")
+
+    def commit_index(self, provisional, name: str, info: Dict[str, Any], replaces=()) -> bool:
+        """
+        La provvisoria è completa: riceve i dati dell'indice, poi prende il
+        posto della raccolta vecchia (e di `replaces`: la raccolta di prima
+        della 1.17.0, se era l'indice di questa sorgente) e diventa l'indice
+        in uso.
+        """
+        try:
+            provisional.modify(
+                metadata={**self._base_metadata(), **index_info.to_metadata(info)}
+            )
+            for old in {name, *replaces}:
+                self._delete_if_exists(old)
+            provisional.modify(name=name)
+        except Exception as e:
+            print(f"❌ Indice non messo al suo posto: {e}")
+            return False
+        return self.use_index(name)
+
+    def delete_index(self, name: str) -> bool:
+        """Cancella un indice, e solo quello. Se era in uso, passa al più recente."""
+        if not self.ready():
+            return False
+        if not (self.use_chromadb and self.client):
+            self.chunks, self.embeddings, self._memory_index_info = [], [], {}
+            return True
+        try:
+            self._delete_if_exists(name)
+        except Exception as e:
+            print(f"❌ Indice non cancellato: {e}")
+            return False
+        if name == self.active_name or self.collection is None:
+            self._select(None)
+            self._write_active(self.active_name)
+        return True
+
     def add_chunks(
         self,
         chunks: List[Chunk],
         embeddings: List[List[float]] = None,
-        progress_callback: Callable = None
+        progress_callback: Callable = None,
+        collection=None,
     ) -> int:
         """
         Aggiunge chunks al vector store a blocchi piccoli, con la barra che
@@ -153,6 +440,8 @@ class SimpleVectorStore:
             chunks: Lista di Chunk da aggiungere
             embeddings: Embeddings pre-calcolati (opzionale)
             progress_callback: Callback(status: str, progress: float) per aggiornamenti
+            collection: La raccolta in cui scrivere (v1.17.0: la provvisoria
+                di begin_index); senza, l'indice in uso
 
         Returns:
             Il numero dei chunk aggiunti (v1.16.3): se è meno di len(chunks)
@@ -164,7 +453,10 @@ class SimpleVectorStore:
             print(f"⚠️ Indicizzazione non fatta: {self.embedding_error}")
             return 0
 
-        if self.use_chromadb and self.collection:
+        target = collection if collection is not None else self.collection
+        if target is None and self.use_chromadb:
+            target = self._default_collection()
+        if self.use_chromadb and target is not None:
             total = len(chunks)
             done = 0
             try:
@@ -205,7 +497,7 @@ class SimpleVectorStore:
                     if batch_emb is not None:
                         add_kwargs["embeddings"] = batch_emb
 
-                    self.collection.add(**add_kwargs)
+                    target.add(**add_kwargs)
                     done += len(batch)
                     done_chars += sum(len(d) for d in documents)
 
@@ -221,6 +513,9 @@ class SimpleVectorStore:
             except Exception as e:
                 print(f"❌ Errore aggiunta a ChromaDB: {e}")
             return done
+        elif self.use_chromadb:
+            print("❌ Nessun indice in cui scrivere")
+            return 0
         else:
             # Fallback: store in memoria
             self.chunks.extend(chunks)
@@ -230,12 +525,6 @@ class SimpleVectorStore:
     # v1.16.3 — che cosa c'è nell'indice (vedi rag/index_info.py)
     # ------------------------------------------------------------------
 
-    def _base_metadata(self) -> Dict[str, Any]:
-        return {
-            "description": "Knowledge Base for Wiki RAG",
-            "embedding_model": get_active_model_tag(),
-        }
-
     def set_index_info(self, info: Dict[str, Any]) -> bool:
         """
         Registra i dati dell'indice nei metadati della raccolta. Stanno con la
@@ -243,7 +532,9 @@ class SimpleVectorStore:
         """
         if not self.ready():
             return False
-        if self.use_chromadb and self.collection:
+        if self.use_chromadb:
+            if self.collection is None:
+                return False
             try:
                 self.collection.modify(
                     metadata={**self._base_metadata(), **index_info.to_metadata(info)}
@@ -257,35 +548,35 @@ class SimpleVectorStore:
 
     def get_index_info(self) -> Dict[str, Any]:
         """
-        I dati dell'indice. Non legge i chunk: solo i metadati della raccolta.
-
-        Per un indice costruito prima della 1.16.3 (chunk presenti, nessun
-        dato) il numero dei documenti si ricava UNA volta dai «source»
-        distinti dei chunk e si registra; il resto resta non registrato.
+        I dati dell'indice in uso. Non legge i chunk: solo i metadati della
+        raccolta. (Il numero dei documenti di un indice fatto prima della
+        1.16.3 lo conta e lo registra list_indexes, una volta.)
         """
         if not self.ready():
             return {}
-        if not (self.use_chromadb and self.collection):
+        if not self.use_chromadb:
             return dict(self._memory_index_info)
+        if self.collection is None:
+            return {}
         try:
-            info = index_info.from_metadata(self.collection.metadata)
-            if "documents" not in info and self.collection.count() > 0:
-                info["documents"] = self._count_legacy_documents()
-                self.collection.modify(
-                    metadata={**(self.collection.metadata or self._base_metadata()),
-                              **index_info.to_metadata(info)}
-                )
+            # la raccolta in mano tiene i metadati di quando è stata aperta:
+            # si rileggono dall'elenco
+            fresh = self._fresh(self.active_name) or self.collection
+            info = index_info.from_metadata(fresh.metadata)
+            if "documents" not in info and fresh.count() > 0:
+                info["documents"] = self._count_legacy_documents(fresh)
+                fresh.modify(metadata={**(fresh.metadata or {}), **index_info.to_metadata(info)})
             return info
         except Exception as e:
             print(f"⚠️ Dati dell'indice non leggibili: {e}")
             return {}
 
-    def _count_legacy_documents(self) -> int:
+    def _count_legacy_documents(self, collection) -> int:
         """I «source» distinti nei metadati dei chunk, letti a pagine."""
         sources = set()
         offset = 0
         while True:
-            page = self.collection.get(
+            page = collection.get(
                 include=["metadatas"], limit=_LEGACY_SCAN_PAGE, offset=offset
             )
             metadatas = page.get("metadatas") or []
@@ -315,7 +606,11 @@ class SimpleVectorStore:
         """
         if not self.ready():
             return []  # v1.16.1 — la KB non si usa: la chat prosegue senza
-        if self.use_chromadb and self.collection:
+        if self.use_chromadb:
+            # v1.17.0 — si cerca nell'indice in uso, e solo in quello
+            self.check_active()
+            if self.collection is None or self.active_stale:
+                return []  # nessun indice, o un indice «da rifare»
             try:
                 results = self.collection.query(
                     query_texts=[query],
@@ -394,7 +689,17 @@ class SimpleVectorStore:
                 "embedding_model": None,
                 "embedding_unavailable": self.embedding_error,  # v1.16.1
             }
-        if self.use_chromadb and self.collection:
+        if self.use_chromadb:
+            self.check_active()
+            if self.collection is None:
+                return {
+                    "chunk_count": 0,
+                    "using_chromadb": True,
+                    "persist_path": self.persist_path,
+                    "embedding_model": None,
+                    "index_name": None,
+                    "stale": False,
+                }
             try:
                 count = self.collection.count()
                 stored_meta = self.collection.metadata or {}
@@ -403,8 +708,10 @@ class SimpleVectorStore:
                     "using_chromadb": True,
                     "persist_path": self.persist_path,
                     "embedding_model": stored_meta.get("embedding_model"),
+                    "index_name": self.active_name,   # v1.17.0
+                    "stale": self.active_stale,       # v1.17.0 — «da rifare»
                 }
-            except:
+            except Exception:
                 pass
 
         return {
@@ -413,36 +720,18 @@ class SimpleVectorStore:
             "persist_path": None,
             "embedding_model": None,
         }
-    
+
     def clear(self):
-        """Svuota il vector store, preservando embedding_function e metadata."""
+        """Cancella l'indice in uso (v1.17.0: solo quello; gli altri restano)."""
         if not self.ready():
             return  # v1.16.1 — senza il modello non si tocca niente
-        if self.use_chromadb and self.collection:
-            try:
-                self.client.delete_collection(COLLECTION_NAME)
-
-                embedding_fn = get_embedding_function()
-                active_tag = get_active_model_tag()
-
-                collection_kwargs = {
-                    "name": COLLECTION_NAME,
-                    "metadata": {
-                        "description": "Knowledge Base for Wiki RAG",
-                        "embedding_model": active_tag,
-                    },
-                }
-                if embedding_fn is not None:
-                    collection_kwargs["embedding_function"] = embedding_fn
-
-                self.collection = self.client.get_or_create_collection(**collection_kwargs)
-            except Exception as e:
-                print(f"❌ Errore clear ChromaDB: {e}")
+        if self.use_chromadb and self.active_name:
+            self.delete_index(self.active_name)
 
         self.chunks = []
         self.embeddings = []
         self._memory_index_info = {}
-    
+
     def is_empty(self) -> bool:
         """Verifica se il vector store è vuoto."""
         stats = self.get_stats()

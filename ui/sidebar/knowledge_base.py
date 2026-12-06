@@ -1,6 +1,9 @@
 # ui/sidebar/knowledge_base.py
-# DeepAiUG v1.12.0 - Sidebar: Configurazione Knowledge Base Multi-Tipo
+# DeepAiUG v1.17.0 - Sidebar: il pannello della Knowledge Base
 # ============================================================================
+# 🆕 v1.17.0: più indici insieme. Il pannello ha un menu «Indice in uso» con
+#    gli indici già fatti (vault, cartelle, wiki) e, sotto, un riquadro
+#    richiudibile «➕ Indicizza una sorgente nuova» con tutto quello che c'era.
 # 🆕 v1.12.0: container parameter per supporto st.expander
 # ============================================================================
 
@@ -42,6 +45,7 @@ from rag.embeddings import (
     format_eta,
     format_remaining,
     get_active_model_tag,
+    get_default_seconds_per_chunk,
 )
 from rag import index_info
 import time
@@ -51,6 +55,14 @@ import time
 # indicizzazione, mostrato al giro dopo
 KB_CONVERSATION_NOTICE_KEY = "kb_conversation_notice"
 KB_INDEX_DONE_KEY = "kb_index_done"
+# v1.17.0 — il menu «Indice in uso», l'azione in attesa di conferma (rifare o
+# cancellare), e la sorgente da proporre in «Indicizza una sorgente nuova»
+# quando si apre una conversazione salvata
+KB_INDEX_SELECT_KEY = "kb_index_select"
+KB_INDEX_SYNCED_KEY = "kb_index_synced"
+KB_INDEX_PENDING_KEY = "kb_index_pending"
+KB_SOURCE_PRESELECT_KEY = "kb_source_preselect"
+NEW_SOURCE_LABEL = "➕ Indicizza una sorgente nuova"
 
 CHUNK_SIZE_STEP = 100
 CHUNK_OVERLAP_STEP = 50
@@ -80,7 +92,10 @@ def restore_vault_state(info: dict) -> bool:
     if not index_info.is_recorded(info) or info.get("source_type", "local") != "local":
         return False
     folder = str(info["source"])
-    if Path(folder).is_dir():
+    kind = info.get("kind")
+    if kind in VAULT_TYPES:
+        vault_info = {**VAULT_TYPES[kind], "type": kind}  # v1.17.0: registrato con l'indice
+    elif Path(folder).is_dir():
         vault_info = detect_vault_type(folder)
     else:
         vault_info = {**VAULT_TYPES["folder"], "type": "folder"}
@@ -89,6 +104,73 @@ def restore_vault_state(info: dict) -> bool:
     st.session_state[VAULT_LAST_SYNC_KEY] = when.timestamp() if when else time.time()
     st.session_state[VAULT_FILE_COUNT_KEY] = int(info.get("documents", 0) or 0)
     return True
+
+
+def sync_vault_state(entry) -> None:
+    """
+    v1.17.0 — Lo stato del vault nella sessione dice sempre l'indice in uso:
+    se è di una cartella o di un vault si ricostruisce dai suoi dati, se è di
+    una wiki (o non c'è nessun indice) si toglie.
+    """
+    if entry and restore_vault_state(entry.get("info") or {}):
+        return
+    for key in (VAULT_SESSION_KEY, VAULT_LAST_SYNC_KEY, VAULT_FILE_COUNT_KEY):
+        st.session_state.pop(key, None)
+
+
+def conversation_kb_fields() -> dict:
+    """
+    v1.17.0 — Che cosa si salva con una conversazione: la raccolta dell'indice
+    in uso e, se è di una cartella o di un vault, il suo percorso. Fino alla
+    1.16.3 si salvava il percorso scritto nel campo, che ora può non essere
+    quello dell'indice scelto dal menu.
+    """
+    fields = {"kb_folder_path": st.session_state.get("kb_folder_path", ""), "kb_index": ""}
+    if not st.session_state.get("use_knowledge_base"):
+        return fields
+    kb_manager = st.session_state.get("kb_manager")
+    entry = kb_manager.active_index() if kb_manager else None
+    if entry:
+        info = entry.get("info") or {}
+        fields["kb_index"] = entry["name"]
+        if index_info.is_recorded(info):
+            local = info.get("source_type", "local") == "local"
+            fields["kb_folder_path"] = str(info["source"]) if local else ""
+    return fields
+
+
+def preselect_source_for_folder(folder_path: str, entry=None) -> None:
+    """
+    v1.17.0 — Aprendo una conversazione salvata: «Indicizza una sorgente
+    nuova» propone la sua cartella, con il tipo giusto e il percorso già
+    scritto. (Fino alla 1.16.3 il campo del percorso del vault restava vuoto:
+    la sua chiave è per tipo di vault e nessuno la riempiva.)
+    """
+    kind = ((entry or {}).get("info") or {}).get("kind")
+    if kind not in VAULT_TYPES:
+        kind = detect_vault_type(folder_path).get("type", "folder") if Path(folder_path).is_dir() else "folder"
+    if kind != "folder":
+        st.session_state[f"kb_vault_path_{kind}"] = folder_path
+        st.session_state.pop(f"input_kb_vault_path_{kind}", None)
+        st.session_state[KB_SOURCE_PRESELECT_KEY] = {"category": "vault", "id": kind}
+    else:
+        st.session_state[KB_SOURCE_PRESELECT_KEY] = {"category": "local", "path": folder_path}
+
+
+def _preselect_index(options: list, routing: dict) -> int:
+    """La voce del menu delle sorgenti da proporre (vedi preselect_source_for_folder)."""
+    wanted = st.session_state.get(KB_SOURCE_PRESELECT_KEY) or {}
+    for i, label in enumerate(options):
+        category, value = routing.get(label, (None, None))
+        if wanted.get("category") == "vault" and category == "vault" and value == wanted.get("id"):
+            return i
+        if wanted.get("category") == "local":
+            if category == "wiki" and value == "local":
+                return i
+            if category == "yaml" and isinstance(value, dict) and value.get("type") == "local":
+                return i
+    return 0
+
 
 # Container di modulo — settato da render_knowledge_base_config()
 _container = None
@@ -138,7 +220,7 @@ def render_knowledge_base_config(connection_type: str, base_url: str = "", conta
         _container.success("🔒 Privacy reale - dati e chat restano nella tua rete")
 
     # v1.16.3 — l'esito dell'ultima indicizzazione, e l'avviso lasciato
-    # dall'apertura di una conversazione la cui cartella non è nell'indice
+    # dall'apertura di una conversazione la cui cartella non ha un indice
     done = st.session_state.pop(KB_INDEX_DONE_KEY, None)
     if done:
         _container.success(done)
@@ -146,6 +228,38 @@ def render_knowledge_base_config(connection_type: str, base_url: str = "", conta
     if notice:
         _container.warning(notice)
 
+    panel = _container
+    kb_manager: KnowledgeBaseManager = st.session_state.get("kb_manager")
+
+    # ========== b) c) L'INDICE IN USO ==========
+    # v1.17.0 — gli indici già fatti, in un menu: si sceglie e si interroga
+    # subito, senza riscrivere il percorso
+    entry = kb_manager.active_index() if kb_manager else None
+    entries = kb_manager.list_indexes() if kb_manager else []
+    changed = getattr(kb_manager.vector_store, "index_changed", None) if kb_manager else None
+    if changed:
+        # un'altra scheda del browser ha rifatto o cancellato l'indice in uso
+        kb_manager.vector_store.index_changed = None
+        _container.info(changed)
+    entry = _render_index_menu(kb_manager, entries, entry)
+
+    # ========== d) UNA SORGENTE NUOVA ==========
+    # Chiuso se c'è almeno un indice, aperto se non ce n'è nessuno (o se una
+    # conversazione appena aperta chiede una cartella che non ha un indice)
+    _container = panel.expander(NEW_SOURCE_LABEL, expanded=not entries or bool(notice))
+    try:
+        _render_new_source()
+    finally:
+        _container = panel
+
+    if entries:
+        _render_rag_params()
+    # lo stato del vault dice l'indice in uso, non il percorso scritto qui sopra
+    sync_vault_state(entry)
+
+
+def _render_new_source():
+    """Il riquadro «Indicizza una sorgente nuova»: tipo, percorso, chunk, pulsante."""
     # Carica config sorgenti
     sources_config = load_wiki_config()
 
@@ -156,9 +270,6 @@ def render_knowledge_base_config(connection_type: str, base_url: str = "", conta
     else:
         mode = "custom"
         available_sources = []
-
-    # ========== SELEZIONE TIPO SORGENTE ==========
-    _container.markdown("#### 📁 Sorgente Documenti")
 
     if mode == "fixed" and available_sources:
         # Modalità fissa: usa la sorgente predefinita
@@ -175,8 +286,190 @@ def render_knowledge_base_config(connection_type: str, base_url: str = "", conta
         # Modalità custom: permette scelta libera del tipo
         _render_custom_source_selector()
 
-    # Statistiche Knowledge Base
-    _render_kb_stats()
+
+def _render_index_menu(kb_manager, entries: list, active_entry):
+    """
+    v1.17.0 — Il menu «Indice in uso» e, sotto, le statistiche e le due azioni
+    dell'indice scelto. Restituisce la voce in uso (None se non ci sono indici).
+    """
+    if not entries:
+        _container.info("💡 Nessun indice ancora: indicizza una sorgente qui sotto per iniziare.")
+        return None
+
+    by_name = {e["name"]: e for e in entries}
+    names = list(by_name)
+    active = active_entry["name"] if active_entry and active_entry["name"] in by_name else names[0]
+
+    # Il menu segue l'indice in uso quando cambia da fuori (un'indicizzazione
+    # finita, una conversazione aperta, un indice cancellato)
+    if (st.session_state.get(KB_INDEX_SYNCED_KEY) != active
+            or st.session_state.get(KB_INDEX_SELECT_KEY) not in by_name):
+        st.session_state[KB_INDEX_SELECT_KEY] = active
+        st.session_state[KB_INDEX_SYNCED_KEY] = active
+
+    selected = _container.selectbox(
+        "Indice in uso",
+        names,
+        format_func=lambda name: index_info.entry_label(by_name[name]),
+        key=KB_INDEX_SELECT_KEY,
+        help="Gli indici già fatti: vault, cartelle e wiki. Scegline uno e fai "
+             "subito le domande: non serve riscrivere il percorso né la password. "
+             "Le risposte cercano solo nell'indice scelto.",
+    )
+    if selected != active:
+        kb_manager.use_index(selected)
+        st.session_state[KB_INDEX_SYNCED_KEY] = selected
+        st.session_state.pop(KB_CONVERSATION_NOTICE_KEY, None)
+        st.session_state.pop(KB_INDEX_PENDING_KEY, None)
+
+    entry = by_name[selected]
+    sync_vault_state(entry)
+    _render_kb_stats(entry)
+    _render_index_actions(kb_manager, entry)
+    return entry
+
+
+def _rebuild_config(entry: dict):
+    """
+    v1.17.0 — Con che cosa si rifà un indice: (tipo, configurazione, None),
+    oppure (None, None, perché non si può da qui).
+
+    Cartelle e vault: percorso, estensioni ed esclusioni registrati con
+    l'indice, se la cartella c'è ancora. Wiki di wiki_sources.yaml: la
+    configurazione del file. Wiki configurata a mano: no, le credenziali non
+    si conservano con l'indice.
+    """
+    info = entry.get("info") or {}
+    if not index_info.is_recorded(info):
+        return None, None, (
+            "ℹ️ Di questo indice non è registrata la sorgente (è stato fatto prima "
+            f"della 1.16.3): per rifarlo indicizza la sua cartella da «{NEW_SOURCE_LABEL}», "
+            "poi questo si può cancellare."
+        )
+    source_type = info.get("source_type", "local")
+    source = str(info["source"])
+
+    if source_type == "local":
+        if not Path(source).is_dir():
+            return None, None, (
+                f"⚠️ La cartella `{source}` non c'è più (spostata, rinominata o su un "
+                "disco non collegato). L'indice si può ancora interrogare, ma non rifare da qui."
+            )
+        vault_info = detect_vault_type(source)
+        return "local", {
+            "folder_path": source,
+            # un indice fatto con la 1.16.3 non ha estensioni ed esclusioni
+            # registrate: valgono quelle del tipo di vault riconosciuto
+            "extensions": info.get("extensions") or vault_info["include_ext"],
+            "recursive": bool(info.get("recursive", True)),
+            "exclude_patterns": info.get("exclusions") or vault_info["exclude_patterns"],
+        }, None
+
+    sources_config = load_wiki_config() or {}
+    source_id = info.get("source_id")
+    sources = sources_config.get("sources", sources_config.get("wikis", {})) or {}
+    if source_id and source_id in sources:
+        if not is_source_type_available(source_type):
+            return None, None, f"❌ Pacchetto `{get_missing_package(source_type)}` non installato"
+        config = get_source_adapter_config(
+            source_id, sources_config, sources_config.get("global_settings", {})
+        )
+        config["source_id"] = source_id
+        config["display_name"] = sources[source_id].get("name", source_id)
+        return source_type, config, None
+    return None, None, (
+        f"ℹ️ Questa wiki è stata configurata a mano: per rifarne l'indice ripassa da "
+        f"«{NEW_SOURCE_LABEL}». Le credenziali non si conservano con l'indice, ed è giusto così."
+    )
+
+
+def _render_index_actions(kb_manager, entry: dict):
+    """
+    v1.17.0 — Le due azioni dell'indice scelto, poco in vista: «Rifai
+    l'indice» (con la stima e una conferma) e «Cancella l'indice» (con
+    conferma, e solo quello).
+    """
+    name = entry["name"]
+    shown = index_info.entry_name(entry)
+    col_redo, col_del = _container.columns([2, 3])
+    # etichette corte: nella barra laterale due pulsanti affiancati con
+    # «…l'indice» vanno a capo lettera per lettera; il resto lo dice l'aiuto
+    if col_redo.button(
+        "🔄 Rifai", key="kb_index_rebuild", use_container_width=True,
+        help=f"Rifai l'indice di «{shown}»: prima vedi la stima del tempo e confermi.",
+    ):
+        st.session_state[KB_INDEX_PENDING_KEY] = {"action": "rebuild", "name": name}
+    if col_del.button(
+        "🗑️ Cancella", key="kb_index_delete", use_container_width=True,
+        help=f"Cancella l'indice di «{shown}», e solo quello: prima chiede conferma.",
+    ):
+        st.session_state[KB_INDEX_PENDING_KEY] = {"action": "delete", "name": name}
+
+    pending = st.session_state.get(KB_INDEX_PENDING_KEY) or {}
+    if pending.get("name") != name:
+        st.session_state.pop(KB_INDEX_PENDING_KEY, None)
+        return
+    info = entry.get("info") or {}
+    counts = index_info.counts_text(entry.get("document_count", 0), entry.get("chunk_count", 0))
+
+    if pending["action"] == "delete":
+        _container.warning(
+            f"🗑️ Cancellare l'indice di «{shown}» ({counts})? I documenti della sorgente "
+            f"non si toccano e gli altri indici restano. Per riaverlo va rifatto."
+        )
+        # le conferme una sotto l'altra: affiancate, nella barra stretta, vanno a capo
+        col_yes = col_no = _container
+        if col_yes.button("✅ Cancella", key="kb_index_delete_yes", use_container_width=True):
+            st.session_state.pop(KB_INDEX_PENDING_KEY, None)
+            if kb_manager.delete_index(name):
+                st.session_state[KB_INDEX_DONE_KEY] = f"🗑️ Indice di «{shown}» cancellato ({counts})."
+            st.rerun()
+        if col_no.button("❌ Annulla", key="kb_index_delete_no", use_container_width=True):
+            st.session_state.pop(KB_INDEX_PENDING_KEY, None)
+            st.rerun()
+        return
+
+    # rifare
+    source_type, config, problem = _rebuild_config(entry)
+    if problem:
+        st.session_state.pop(KB_INDEX_PENDING_KEY, None)
+        _container.info(problem)
+        return
+    chunk_size = clamp_to_slider(
+        st.session_state.get("kb_chunk_size", DEFAULT_CHUNK_SIZE),
+        CHUNK_SIZE_MIN, CHUNK_SIZE_MAX, CHUNK_SIZE_STEP, DEFAULT_CHUNK_SIZE,
+    )
+    chunk_overlap = clamp_to_slider(
+        st.session_state.get("kb_chunk_overlap", DEFAULT_CHUNK_OVERLAP),
+        0, CHUNK_OVERLAP_MAX, CHUNK_OVERLAP_STEP, DEFAULT_CHUNK_OVERLAP,
+    )
+    new_params = f"{chunk_size}/{chunk_overlap}"
+    old_params = index_info.format_params(info)
+    params_text = f"chunk {new_params}" + (
+        f" (ora è {old_params})" if old_params and old_params != new_params else ""
+    )
+    if source_type == "local":
+        chunks, seconds = index_info.rebuild_estimate(
+            info, chunk_size, default=get_default_seconds_per_chunk()
+        )
+        estimate = f"circa {chunks} chunk, {format_eta(max(5, seconds))}" if chunks else "tempo non stimabile"
+    else:
+        estimate = "il tempo dipende dalla wiki"
+    _container.warning(
+        f"🔄 Rifaccio l'indice di «{shown}» con {params_text}: {estimate}. "
+        f"L'indice di adesso resta in uso finché il nuovo non è completo; "
+        f"se interrompi, resta quello di adesso."
+    )
+    col_yes = col_no = _container
+    go = col_yes.button("✅ Rifai", key="kb_index_rebuild_yes", use_container_width=True)
+    if col_no.button("❌ Annulla", key="kb_index_rebuild_no", use_container_width=True):
+        st.session_state.pop(KB_INDEX_PENDING_KEY, None)
+        st.rerun()
+    if go:
+        st.session_state.pop(KB_INDEX_PENDING_KEY, None)
+        st.session_state["kb_chunk_size"] = chunk_size
+        st.session_state["kb_chunk_overlap"] = chunk_overlap
+        _sync_source(source_type, config)
 
 
 def _render_source_selector(sources: list, config: dict):
@@ -209,6 +502,7 @@ def _render_source_selector(sources: list, config: dict):
     selected_label = _container.selectbox(
         "Seleziona sorgente",
         source_options,
+        index=_preselect_index(source_options, source_map),
         help="Scegli una sorgente dalla configurazione"
     )
 
@@ -256,6 +550,7 @@ def _render_custom_source_selector():
     selected_type_label = _container.selectbox(
         "Tipo sorgente",
         type_options,
+        index=_preselect_index(type_options, type_routing),
         help="Seleziona il tipo di sorgente documenti"
     )
 
@@ -307,12 +602,19 @@ def _render_source_config(source: dict, config: dict):
         _render_local_folder_from_yaml(source, adapter_config)
         return
 
+    # v1.17.0 — l'id e il nome della sorgente si registrano con l'indice:
+    # servono al menu e a «Rifai l'indice» (le credenziali no, mai)
+    adapter_config["source_id"] = source_id
+    adapter_config["display_name"] = source.get("name", source_id)
+
     # Mostra info ultimo sync se disponibile (solo per wiki)
     _show_last_sync_info(source_type, adapter_config)
 
     # Parametri Chunking
     _render_chunking_params(key_prefix=f"src_{source_id}",
-                            source_type=source_type, source=adapter_config.get("url", ""))
+                            source_type=source_type, source=adapter_config.get("url", ""),
+                            api_path=adapter_config.get("api_path"),
+                            namespaces=adapter_config.get("namespaces"))
 
     # Pulsante sincronizzazione
     button_label = "🔄 Sincronizza"
@@ -331,6 +633,13 @@ def _render_local_folder_from_yaml(source: dict, adapter_config: dict):
     # Percorso dal YAML come default
     yaml_path = adapter_config.get("folder_path", "")
     session_key = f"kb_folder_path_{source_id}"
+
+    # v1.17.0 — la cartella di una conversazione appena aperta, una volta
+    wanted = st.session_state.get(KB_SOURCE_PRESELECT_KEY) or {}
+    if wanted.get("category") == "local" and wanted.get("path") and not wanted.get("used"):
+        st.session_state[session_key] = wanted["path"]
+        st.session_state.pop(f"input_{session_key}", None)
+        st.session_state[KB_SOURCE_PRESELECT_KEY] = {**wanted, "used": True}
 
     # Usa il valore in session_state se già impostato, altrimenti usa YAML
     current_path = st.session_state.get(session_key, yaml_path)
@@ -573,7 +882,8 @@ def _render_mediawiki_custom_config():
             mw_pass = ""
 
     # Parametri Chunking
-    _render_chunking_params(key_prefix="mw_custom", source_type="mediawiki", source=custom_url)
+    _render_chunking_params(key_prefix="mw_custom", source_type="mediawiki", source=custom_url,
+                            api_path=api_path)
 
     # Pulsante sincronizzazione
     if _container.button("🔄 Sincronizza Wiki", use_container_width=True, type="primary"):
@@ -624,7 +934,8 @@ def _render_dokuwiki_custom_config():
             dw_pass = ""
 
     # Parametri Chunking
-    _render_chunking_params(key_prefix="dw_custom", source_type="dokuwiki", source=custom_url)
+    _render_chunking_params(key_prefix="dw_custom", source_type="dokuwiki", source=custom_url,
+                            namespaces=[dw_namespace] if dw_namespace else [])
 
     # Pulsante sincronizzazione
     if _container.button("🔄 Sincronizza DokuWiki", use_container_width=True, type="primary"):
@@ -755,10 +1066,9 @@ def _sync_source(source_type: str, config: dict):
             f"in {format_remaining(time.monotonic() - started).lstrip('~')}"
         )
         st.session_state.pop(KB_CONVERSATION_NOTICE_KEY, None)
-        # l'ora della sincronizzazione del vault è quella registrata con l'indice
-        when = index_info.indexed_at(stats.get("index") or {})
-        if when and st.session_state.get(VAULT_LAST_SYNC_KEY):
-            st.session_state[VAULT_LAST_SYNC_KEY] = when.timestamp()
+        st.session_state.pop(KB_SOURCE_PRESELECT_KEY, None)
+        # v1.17.0 — l'indice appena fatto è quello in uso: il menu e lo stato
+        # del vault lo seguono al giro dopo
         st.rerun()
     else:
         progress_bar.empty()
@@ -793,10 +1103,11 @@ def _show_last_sync_info(source_type: str, config: dict):
         pass
 
 
-def _render_chunking_params(key_prefix: str, source_type: str = None, source: str = None):
+def _render_chunking_params(key_prefix: str, source_type: str = None, source: str = None,
+                            api_path: str = None, namespaces=None):
     """
-    Renderizza parametri di chunking e, sotto, le righe che confrontano la
-    sorgente e i cursori con l'indice che c'è già (v1.16.3).
+    Renderizza parametri di chunking e, sotto, la riga che dice se la sorgente
+    scritta ha già un indice (v1.17.0).
     """
     with _container.expander("⚙️ Parametri Chunking", expanded=False):
         st.caption("Controlla come i documenti vengono suddivisi")
@@ -837,116 +1148,100 @@ def _render_chunking_params(key_prefix: str, source_type: str = None, source: st
 
         st.caption(f"📊 Ratio overlap: {chunk_overlap/chunk_size*100:.0f}%")
 
-    _render_index_notes(source_type, source, chunk_size, chunk_overlap)
+    _render_new_source_note(source_type, source, api_path, namespaces, chunk_size, chunk_overlap)
 
 
-def _render_index_notes(source_type, source, chunk_size: int, chunk_overlap: int):
+def _render_new_source_note(source_type, source, api_path, namespaces, chunk_size: int, chunk_overlap: int):
     """
-    v1.16.3 — Prima del pulsante: se si sta per sostituire l'indice di
-    un'altra sorgente, o se i cursori sono diversi dai valori con cui l'indice
-    è stato costruito, una riga lo dice.
+    v1.17.0 — Prima del pulsante: se la sorgente scritta ha già un indice lo
+    dice («verrà rifatto», non se ne fa un doppione); se no, dice che gli
+    altri indici restano. (La riga «l'indice di X verrà sostituito» della
+    1.16.3 non c'è più: indicizzare una sorgente non tocca le altre.)
     """
     kb_manager: KnowledgeBaseManager = st.session_state.get("kb_manager")
-    if not kb_manager:
+    if not kb_manager or not (source or "").strip():
         return
-    for _level, text in index_info.index_notes(
-        kb_manager.get_stats(), source_type, source, chunk_size, chunk_overlap
-    ):
-        # una riga, non un riquadro: dopo un riavvio la sorgente scelta nel
-        # menu può non essere quella dell'indice, e non è un errore
+    key = index_info.source_key(source_type, source, api_path=api_path, namespaces=namespaces)
+    text = index_info.new_source_note(
+        kb_manager.list_indexes(), source_type, key, chunk_size, chunk_overlap
+    )
+    if text:
         _container.caption(text)
 
 
-def _render_kb_stats():
-    """Renderizza statistiche Knowledge Base."""
-    kb_manager: KnowledgeBaseManager = st.session_state.get("kb_manager")
-    indexed = bool(kb_manager and kb_manager.is_indexed())
-    stats = kb_manager.get_stats() if indexed else {}
-    info = stats.get("index") or {}
+def _render_kb_stats(entry: dict):
+    """Le statistiche dell'indice scelto nel menu «Indice in uso»."""
+    info = entry.get("info") or {}
+    chunk_count = entry.get("chunk_count", 0)
 
-    # v1.16.3 — dopo un riavvio lo stato del vault si ricostruisce dai dati
-    # registrati con l'indice, senza reindicizzare
-    if indexed and not st.session_state.get(VAULT_LAST_SYNC_KEY):
-        restore_vault_state(info)
+    col_s1, col_s2 = _container.columns(2)
+    col_s1.metric("📄 Documenti", entry.get("document_count", 0))
+    col_s2.metric("📦 Chunks", chunk_count)
 
-    # --- F3 Vault Support: stato vault attivo ---
-    vault_attivo = st.session_state.get(VAULT_SESSION_KEY)
-    ultima_sync  = st.session_state.get(VAULT_LAST_SYNC_KEY, 0)
-    n_file_kb    = st.session_state.get(VAULT_FILE_COUNT_KEY, 0)
+    # v1.17.0 — un indice fatto con un altro modello degli embedding non si
+    # azzera più in silenzio: resta, e si dice che è da rifare
+    if entry.get("stale"):
+        _container.warning(index_info.stale_text(entry, get_active_model_tag()))
 
-    if vault_attivo and ultima_sync:
-        sync_str = datetime.fromtimestamp(ultima_sync).strftime('%d/%m/%Y %H:%M')
-        _container.success(
-            f"{vault_attivo['icon']} **{vault_attivo['label']} attivo**  \n"
-            f"Ultima sync: {sync_str}  |  {n_file_kb} file indicizzati"
+    # v1.16.3 — di che cosa è fatto l'indice: sorgente, data, parametri
+    if index_info.is_recorded(info):
+        _container.caption(
+            f"📁 Sorgente: **{index_info.source_name(info)}**",
+            help=str(info["source"]),
         )
-
-    if indexed:
-        _container.markdown("#### 📊 Statistiche")
-
-        col_s1, col_s2 = _container.columns(2)
-        col_s1.metric("📄 Documenti", stats.get("document_count", 0))
-        col_s2.metric("📦 Chunks", stats.get("chunk_count", 0))
-
-        # v1.16.3 — di che cosa è fatto l'indice: sorgente, data, parametri
-        if index_info.is_recorded(info):
-            _container.caption(
-                f"📁 Sorgente: **{index_info.source_name(info)}**",
-                help=str(info["source"]),
-            )
-        else:
-            _container.caption(
-                "📁 Sorgente: non registrata",
-                help="Indice costruito prima della versione 1.16.3: funziona, "
-                     "ma sorgente, data e parametri non sono stati registrati. "
-                     "Alla prossima indicizzazione ci saranno.",
-            )
-        when_params = index_info.when_params_text(info)
-        _container.caption(f"🕐 {when_params[0].upper()}{when_params[1:]}")
-        over_text = index_info.over_limit_text(info, stats.get("chunk_count", 0))
-        if over_text:
-            _container.caption(
-                f"✂️ {over_text}",
-                help=f"L'embedder legge al massimo {info.get('token_limit', 512)} token "
-                     f"per chunk. Il testo intero del chunk arriva comunque al modello "
-                     f"quando il chunk viene trovato; è la ricerca che non ne vede la coda. "
-                     f"Con chunk da 1200 caratteri non succede.",
-            )
-
-        if stats.get("using_chromadb"):
-            _container.caption("💾 Storage: ChromaDB (persistente)")
-        else:
-            _container.caption("⚠️ Storage: Memoria (temporaneo)")
-
-        # v1.15.0 — modello embedding effettivamente attivo nella collection
-        emb_model = stats.get("embedding_model")
-        if emb_model:
-            if emb_model == "chromadb_default":
-                _container.caption("🔤 Embedding: ChromaDB default (MiniLM-L6, EN)")
-            else:
-                short_name = emb_model.rsplit("/", 1)[-1]
-                _container.caption(f"🌍 Embedding: `{short_name}`")
-        else:
-            _container.caption(
-                "⚠️ Embedding: legacy (pre-1.15.0) — re-indicizza per usare e5"
-            )
-
-        # Parametri RAG
-        _container.markdown("#### ⚙️ Parametri RAG")
-        top_k = _container.slider(
-            "Documenti per query",
-            1, TOP_K_MAX,
-            clamp_to_slider(
-                st.session_state.get("rag_top_k", DEFAULT_TOP_K_RESULTS),
-                1, TOP_K_MAX, 1, DEFAULT_TOP_K_RESULTS,
-            ),
-            help="Quanti chunk si danno al modello per ogni domanda. Con chunk più "
-                 "corti ne servono di più per la stessa quantità di testo: 12 chunk "
-                 "da 1200 caratteri sono circa come 8 da 2000.",
-        )
-        st.session_state["rag_top_k"] = top_k
     else:
-        _container.info("💡 Configura una sorgente e sincronizza per iniziare")
+        _container.caption(
+            "📁 Sorgente: non registrata",
+            help="Indice costruito prima della versione 1.16.3: funziona, "
+                 "ma sorgente, data e parametri non sono stati registrati. "
+                 "Si può interrogare e cancellare; per averli, indicizza la sua "
+                 "cartella da «Indicizza una sorgente nuova».",
+        )
+    when_params = index_info.when_params_text(info)
+    _container.caption(f"🕐 {when_params[0].upper()}{when_params[1:]}")
+    over_text = index_info.over_limit_text(info, chunk_count)
+    if over_text:
+        _container.caption(
+            f"✂️ {over_text}",
+            help=f"L'embedder legge al massimo {info.get('token_limit', 512)} token "
+                 f"per chunk. Il testo intero del chunk arriva comunque al modello "
+                 f"quando il chunk viene trovato; è la ricerca che non ne vede la coda. "
+                 f"Con chunk da 1200 caratteri non succede.",
+        )
+
+    kb_manager: KnowledgeBaseManager = st.session_state.get("kb_manager")
+    if kb_manager and kb_manager.vector_store.use_chromadb:
+        _container.caption("💾 Storage: ChromaDB (persistente)")
+    else:
+        _container.caption("⚠️ Storage: Memoria (temporaneo)")
+
+    # v1.15.0 — modello embedding con cui è fatto l'indice
+    emb_model = entry.get("embedding_model")
+    if emb_model:
+        if emb_model == "chromadb_default":
+            _container.caption("🔤 Embedding: ChromaDB default (MiniLM-L6, EN)")
+        else:
+            short_name = emb_model.rsplit("/", 1)[-1]
+            _container.caption(f"🌍 Embedding: `{short_name}`")
+    elif kb_manager and kb_manager.vector_store.use_chromadb:
+        _container.caption("⚠️ Embedding: non registrato (indice fatto prima della 1.15.0)")
+
+
+def _render_rag_params():
+    """Quanti chunk si danno al modello per ogni domanda."""
+    _container.markdown("#### ⚙️ Parametri RAG")
+    top_k = _container.slider(
+        "Documenti per query",
+        1, TOP_K_MAX,
+        clamp_to_slider(
+            st.session_state.get("rag_top_k", DEFAULT_TOP_K_RESULTS),
+            1, TOP_K_MAX, 1, DEFAULT_TOP_K_RESULTS,
+        ),
+        help="Quanti chunk si danno al modello per ogni domanda. Con chunk più "
+             "corti ne servono di più per la stessa quantità di testo: 12 chunk "
+             "da 1200 caratteri sono circa come 8 da 2000.",
+    )
+    st.session_state["rag_top_k"] = top_k
 
 
 def _get_type_icon(source_type: str) -> str:

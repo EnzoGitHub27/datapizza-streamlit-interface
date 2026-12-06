@@ -302,6 +302,8 @@ def extract_kb_settings(data: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "use_knowledge_base": kb_settings.get("use_knowledge_base", False),
         "kb_folder_path": kb_settings.get("kb_folder_path", ""),
+        # v1.17.0 — la raccolta dell'indice in uso quando è stata salvata
+        "kb_index": kb_settings.get("kb_index", ""),
         "kb_extensions": kb_settings.get("kb_extensions", [".md", ".txt", ".html"]),
         "kb_recursive": kb_settings.get("kb_recursive", True),
         "kb_chunk_size": kb_settings.get("kb_chunk_size", DEFAULT_CHUNK_SIZE),

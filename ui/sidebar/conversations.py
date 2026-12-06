@@ -13,9 +13,13 @@ from core import (
     get_kb_metadata,
 )
 from rag import KnowledgeBaseManager, index_info
-from config.constants import VAULT_SESSION_KEY, VAULT_LAST_SYNC_KEY, VAULT_FILE_COUNT_KEY
 from rag.vault import detect_vault_type
-from ui.sidebar.knowledge_base import KB_CONVERSATION_NOTICE_KEY, restore_vault_state
+from ui.sidebar.knowledge_base import (
+    KB_CONVERSATION_NOTICE_KEY,
+    KB_SOURCE_PRESELECT_KEY,
+    preselect_source_for_folder,
+    sync_vault_state,
+)
 from ui.socratic import SocraticHistory, clear_socratic_cache  # v1.9.0
 
 
@@ -248,44 +252,54 @@ def _load_conversation(conversation_id: str):
     st.session_state["kb_chunk_overlap"] = kb_settings["kb_chunk_overlap"]
     st.session_state["rag_top_k"] = kb_settings["rag_top_k"]
     
-    # v1.16.3 — La KB della conversazione: si usa l'indice che c'è su disco.
-    # Fino alla 1.16.2 qui si reindicizzava la cartella da soli, a ogni
-    # apertura (34 secondi per 80 note, più di un'ora per un vault grande), e
-    # si buttava via l'indice di un'altra sorgente senza dirlo.
+    # v1.16.3 — La KB della conversazione: si usa l'indice che c'è su disco,
+    # mai un'indicizzazione partita da sola.
+    # v1.17.0 — si attiva l'indice della sua sorgente, se c'è.
     _restore_kb_for_conversation(kb_settings)
 
 
 def _restore_kb_for_conversation(kb_settings: dict):
     """
-    v1.16.3 — Aprendo una conversazione salvata con la KB accesa:
+    Aprendo una conversazione salvata con la KB accesa (v1.17.0):
 
-    - l'indice su disco è della stessa cartella → si usa com'è;
-    - è di un'altra cartella, o non c'è → un avviso nella barra laterale, e il
-      pulsante «Indicizza» resta a chi usa l'app.
+    - la sua sorgente ha un indice → diventa l'indice in uso, com'è;
+    - non ce l'ha → un avviso nella barra laterale; l'indice in uso resta
+      quello di prima e «Indicizza una sorgente nuova» propone la cartella
+      della conversazione, con il percorso già scritto.
 
     Lo stato del vault nella sessione (etichetta, ultima sincronizzazione,
-    numero di file) si ricostruisce dai dati registrati con l'indice.
+    numero di file) si ricostruisce dai dati dell'indice in uso.
 
     Mai un'indicizzazione partita da sola.
     """
     st.session_state.pop(KB_CONVERSATION_NOTICE_KEY, None)
+    st.session_state.pop(KB_SOURCE_PRESELECT_KEY, None)
 
-    folder_path = kb_settings.get("kb_folder_path", "")
-    if not kb_settings.get("use_knowledge_base") or not folder_path:
-        return  # KB spenta, oppure una wiki: l'indice resta com'è
+    if not kb_settings.get("use_knowledge_base"):
+        return
 
     kb_manager: KnowledgeBaseManager = st.session_state.get("kb_manager")
     if not kb_manager:
         return
 
-    stats = kb_manager.get_stats()
+    folder_path = kb_settings.get("kb_folder_path", "")
+    saved_index = kb_settings.get("kb_index", "")
 
-    # Lo stato del vault dice sempre che cosa c'è nell'indice (è lì che le
-    # risposte cercano), anche quando non è la cartella della conversazione
-    if not restore_vault_state(stats.get("index") or {}):
-        for key in (VAULT_SESSION_KEY, VAULT_LAST_SYNC_KEY, VAULT_FILE_COUNT_KEY):
-            st.session_state.pop(key, None)
+    # l'indice salvato con la conversazione (dalla 1.17.0: vale anche per le
+    # wiki), altrimenti quello della sua cartella
+    found = None
+    if saved_index:
+        found = next((e for e in kb_manager.list_indexes() if e["name"] == saved_index), None)
+    if found is None and folder_path:
+        found = kb_manager.find_folder_index(folder_path)
 
-    notice = index_info.conversation_notice(stats, folder_path)
-    if notice:
-        st.session_state[KB_CONVERSATION_NOTICE_KEY] = notice
+    if found is not None:
+        kb_manager.use_index(found["name"])
+    elif folder_path:
+        st.session_state[KB_CONVERSATION_NOTICE_KEY] = index_info.conversation_notice(
+            None, kb_manager.active_index(), folder_path
+        )
+
+    if folder_path:
+        preselect_source_for_folder(folder_path, found)
+    sync_vault_state(kb_manager.active_index())
