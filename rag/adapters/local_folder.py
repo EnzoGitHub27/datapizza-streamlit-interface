@@ -65,28 +65,63 @@ class LocalFolderAdapter(WikiAdapter):
         if not self.connect():
             return self.documents
         
-        folder = Path(self.folder_path)
-        
-        # Trova tutti i file con estensioni supportate, tolte le cartelle escluse
+        for file_path in self.list_paths():
+            doc = self.load_file(file_path)
+            if doc:
+                self.documents.append(doc)
+
+        return self.documents
+
+    # ------------------------------------------------------------------
+    # v1.18.0 — per «Aggiorna»: l'elenco dei file senza leggerli, e un file
+    # alla volta
+    # ------------------------------------------------------------------
+
+    def list_paths(self) -> List[Path]:
+        """I file da indicizzare (estensioni giuste, tolte le cartelle escluse), in ordine."""
         from rag.vault import exclusion_patterns, list_files
 
-        files = list_files(
+        return list_files(
             self.folder_path,
             self.extensions,
             recursive=self.recursive,
             patterns=exclusion_patterns(self.folder_path, self.exclude_patterns),
         )
 
-        for file_path in files:
+    def rel_path_of(self, file_path: Path) -> str:
+        """Il percorso relativo alla sorgente: spostando la cartella non cambia."""
+        try:
+            root = Path(self.folder_path).expanduser().resolve()
+            return file_path.resolve().relative_to(root).as_posix()
+        except (OSError, ValueError):
             try:
-                doc = self._load_single_file(file_path)
-                if doc:
-                    self.documents.append(doc)
-            except Exception as e:
-                print(f"⚠️ Errore caricamento {file_path.name}: {e}")
-        
-        return self.documents
-    
+                return file_path.relative_to(self.folder_path).as_posix()
+            except ValueError:
+                return file_path.name
+
+    def file_stats(self) -> Dict[str, Any]:
+        """
+        {percorso relativo: (file, dimensione, data di modifica in nanosecondi)}
+        per tutti i file da indicizzare, senza aprirli: basta per capire quali
+        sono rimasti uguali.
+        """
+        stats = {}
+        for file_path in self.list_paths():
+            try:
+                stat = file_path.stat()
+            except OSError:
+                continue
+            stats[self.rel_path_of(file_path)] = (file_path, stat.st_size, stat.st_mtime_ns)
+        return stats
+
+    def load_file(self, file_path: Path) -> Optional[Document]:
+        """Un file solo: il Document, o None se è vuoto o non si legge."""
+        try:
+            return self._load_single_file(file_path)
+        except Exception as e:
+            print(f"⚠️ Errore caricamento {file_path.name}: {e}")
+            return None
+
     def _load_single_file(self, file_path: Path) -> Optional[Document]:
         """
         Carica un singolo file.
@@ -140,14 +175,7 @@ class LocalFolderAdapter(WikiAdapter):
             "file_mtime_ns": stat.st_mtime_ns,
             "file_hash": file_fingerprint(file_path),
         }
-        try:
-            root = Path(self.folder_path).expanduser().resolve()
-            metadata["rel_path"] = file_path.resolve().relative_to(root).as_posix()
-        except (OSError, ValueError):
-            try:
-                metadata["rel_path"] = file_path.relative_to(self.folder_path).as_posix()
-            except ValueError:
-                metadata["rel_path"] = file_path.name
+        metadata["rel_path"] = self.rel_path_of(file_path)
         return metadata
     
     def _load_text_file(self, file_path: Path) -> str:
