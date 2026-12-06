@@ -2,6 +2,7 @@
 # DeepAiUG v1.4.0 - Knowledge Base Manager
 # ============================================================================
 
+import time
 from datetime import datetime
 from typing import Dict, Any, List, Optional, Tuple, Callable
 
@@ -9,6 +10,8 @@ from .models import Document, Chunk
 from .adapters import WikiAdapter
 from .chunker import TextChunker
 from .vector_store import SimpleVectorStore
+from .embeddings import get_embeddings_helper, get_default_seconds_per_chunk
+from . import index_info
 from config import DEFAULT_TOP_K_RESULTS
 
 
@@ -58,20 +61,24 @@ class KnowledgeBaseManager:
         self.chunker = chunker
     
     def index_documents(
-        self, 
-        progress_callback: Callable[[str, float], None] = None
+        self,
+        progress_callback: Callable[[str, float], None] = None,
+        plan_callback: Callable[[int, int, float], None] = None,
     ) -> bool:
         """
         Indicizza tutti i documenti dalla sorgente.
-        
+
         Processo:
         1. Carica documenti via adapter
         2. Divide in chunks via chunker
-        3. Indicizza in vector_store
-        
+        3. Indicizza in vector_store, a blocchi piccoli
+        4. Registra con l'indice di che cosa è fatto (v1.16.3)
+
         Args:
             progress_callback: Funzione (status_text, progress_fraction) per UI
-            
+            plan_callback: Funzione (documenti, chunk, secondi_stimati), chiamata
+                una volta dopo il taglio in chunk e prima degli embedding (v1.16.3)
+
         Returns:
             True se indicizzazione completata con successo
         """
@@ -84,49 +91,88 @@ class KnowledgeBaseManager:
         if not self.vector_store.ready():
             print(f"⚠️ {self.vector_store.embedding_error}")
             return False
-        
-        # 1. Carica documenti
+
+        # 1. Carica documenti (leggere e tagliare costa poco: quasi tutto il
+        #    tempo è negli embedding, e la barra è quasi tutta per loro)
         if progress_callback:
-            progress_callback("📂 Caricamento documenti...", 0.1)
-        
+            progress_callback("📂 Caricamento documenti...", 0.01)
+
         self.documents = self.adapter.load_documents()
-        
+
         if not self.documents:
             print("⚠️ Nessun documento trovato")
             return False
-        
-        if progress_callback:
-            progress_callback(f"📄 Trovati {len(self.documents)} documenti", 0.3)
-        
-        # 2. Chunking
-        if progress_callback:
-            progress_callback("✂️ Suddivisione in chunks...", 0.5)
-        
-        self.chunks = self.chunker.chunk_documents(self.documents)
-        
-        if progress_callback:
-            progress_callback(f"📦 Creati {len(self.chunks)} chunks", 0.7)
-        
-        # 3. Indicizzazione (con batching ChromaDB)
-        if progress_callback:
-            progress_callback("🔍 Indicizzazione in corso...", 0.8)
 
+        if progress_callback:
+            progress_callback(f"📄 Trovati {len(self.documents)} documenti", 0.03)
+
+        # 2. Chunking
+        self.chunks = self.chunker.chunk_documents(self.documents)
+
+        # v1.16.3 — la stima dai chunk, tarata sull'ultima indicizzazione
+        # registrata (letta prima di svuotare la raccolta)
+        estimate = len(self.chunks) * index_info.seconds_per_chunk(
+            self.vector_store.get_index_info(),
+            self.chunker.chunk_size,
+            default=get_default_seconds_per_chunk(),
+        )
+        if plan_callback:
+            plan_callback(len(self.documents), len(self.chunks), estimate)
+        if progress_callback:
+            progress_callback(f"📦 Creati {len(self.chunks)} chunks", 0.05)
+
+        # 3. Indicizzazione
         self.vector_store.clear()
 
-        # Callback interno: mappa progresso batching nel range 0.8 → 1.0
+        # Callback interno: il progresso degli embedding nel range 0.05 → 1.0
         def _batch_cb(status: str, frac: float):
             if progress_callback:
-                progress_callback(status, 0.8 + frac * 0.2)
+                progress_callback(status, 0.05 + frac * 0.95)
 
-        self.vector_store.add_chunks(self.chunks, progress_callback=_batch_cb)
+        started = time.monotonic()
+        added = self.vector_store.add_chunks(self.chunks, progress_callback=_batch_cb)
+        seconds = time.monotonic() - started
 
-        self.last_indexed = datetime.now().isoformat()
+        if added < len(self.chunks):
+            # v1.16.3 — indice incompleto: non si registra come buono
+            print(f"❌ Indicizzazione incompleta: {added} chunk su {len(self.chunks)}")
+            return False
+
+        # 4. Che cosa c'è nell'indice, scritto con l'indice
+        source_type, source = index_info.describe_adapter(self.adapter)
+        over_limit, token_limit = self._count_over_limit()
+        self.last_indexed = datetime.now().isoformat(timespec="seconds")
+        self.vector_store.set_index_info({
+            "source": source,
+            "source_type": source_type,
+            "documents": len(self.documents),
+            "chunks": len(self.chunks),
+            "chunk_size": int(self.chunker.chunk_size),
+            "chunk_overlap": int(self.chunker.chunk_overlap),
+            "at": self.last_indexed,
+            "over_limit": over_limit,
+            "token_limit": token_limit,
+            "seconds": round(seconds, 1),
+        })
 
         if progress_callback:
             progress_callback("✅ Indicizzazione completata!", 1.0)
-        
+
         return True
-    
+
+    def _count_over_limit(self) -> Tuple[Optional[int], Optional[int]]:
+        """
+        v1.16.3 — (chunk oltre la lunghezza massima dell'embedder, la lunghezza
+        massima), con il tokenizer del modello già caricato. (None, None) se
+        non si può contare: allora non si registra niente, non zero.
+        """
+        try:
+            helper = get_embeddings_helper()
+            return helper.count_over_limit([c.text for c in self.chunks])
+        except Exception as e:  # noqa: BLE001 - il conto è un'informazione in più
+            print(f"⚠️ Chunk oltre il limite dell'embedder non contati: {e}")
+            return None, None
+
     def search(
         self, 
         query: str, 
@@ -186,23 +232,31 @@ class KnowledgeBaseManager:
     def get_stats(self) -> Dict[str, Any]:
         """
         Ritorna statistiche della knowledge base.
-        
+
+        v1.16.3 — il numero dei documenti viene dai dati registrati con
+        l'indice, non dalla lista in memoria: dopo un riavvio la lista è vuota
+        ma l'indice su disco c'è, e non si deve leggere «0 documenti».
+
         Returns:
-            Dizionario con document_count, chunk_count, etc.
+            Dizionario con document_count, chunk_count, index (i dati
+            registrati con l'indice, vedi rag/index_info.py), etc.
         """
         vs_stats = self.vector_store.get_stats()
-        
+        chunk_count = vs_stats.get("chunk_count", len(self.chunks))
+        info = self.vector_store.get_index_info() if chunk_count else {}
+
         return {
-            "document_count": len(self.documents),
-            "chunk_count": vs_stats.get("chunk_count", len(self.chunks)),
+            "document_count": int(info.get("documents", len(self.documents))) if chunk_count else 0,
+            "chunk_count": chunk_count,
             "total_chars": sum(len(d.content) for d in self.documents),
             "using_chromadb": vs_stats.get("using_chromadb", False),
-            "last_indexed": self.last_indexed,
+            "last_indexed": info.get("at") or self.last_indexed,
             "persist_path": vs_stats.get("persist_path"),
             "embedding_model": vs_stats.get("embedding_model"),
             "embedding_unavailable": vs_stats.get("embedding_unavailable"),  # v1.16.1
+            "index": info,  # v1.16.3
         }
-    
+
     def is_indexed(self) -> bool:
         """
         Verifica se la knowledge base è indicizzata.

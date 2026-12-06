@@ -2,7 +2,7 @@
 # DeepAiUG v1.15.0 - Vector Store per RAG (embedding multilingua)
 # ============================================================================
 
-import math
+import time
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Callable
 
@@ -12,11 +12,21 @@ from .embeddings import (
     get_embeddings_helper,
     get_active_model_tag,
     embedding_unavailable,
+    format_remaining,
 )
+from . import index_info
 from config import KNOWLEDGE_BASE_DIR, DEFAULT_TOP_K_RESULTS
 
-CHROMA_BATCH_SIZE = 500
+# v1.16.3 — gli embedding si calcolano a blocchi piccoli, così la barra avanza
+# a ogni blocco. 32 è il blocco che sentence-transformers usa già al suo
+# interno: con i chunk ordinati per lunghezza (come fa lui) il tempo totale
+# resta quello del blocco unico da 500 (misurato su Ferrolago: 31,8 s contro
+# 30-31 s; in ordine di documento sarebbero 38 s, per il riempimento).
+EMBED_BATCH_SIZE = 32
 COLLECTION_NAME = "wiki_knowledge_base"
+# v1.16.3 — per un indice fatto prima della 1.16.3 i documenti si contano una
+# volta dai metadati dei chunk, a pagine di questa misura
+_LEGACY_SCAN_PAGE = 5000
 
 
 class SimpleVectorStore:
@@ -49,6 +59,8 @@ class SimpleVectorStore:
         # v1.16.1 — il messaggio se il modello degli embedding non si carica:
         # allora la KB non si usa e non si tocca (niente altro embedding)
         self.embedding_error: Optional[str] = None
+        # v1.16.3 — i dati dell'indice quando ChromaDB non c'è (store in memoria)
+        self._memory_index_info: Dict[str, Any] = {}
         self._init_store()
     
     def _init_store(self):
@@ -132,43 +144,54 @@ class SimpleVectorStore:
         chunks: List[Chunk],
         embeddings: List[List[float]] = None,
         progress_callback: Callable = None
-    ):
+    ) -> int:
         """
-        Aggiunge chunks al vector store con batching e progress callback.
+        Aggiunge chunks al vector store a blocchi piccoli, con la barra che
+        avanza a ogni blocco.
 
         Args:
             chunks: Lista di Chunk da aggiungere
             embeddings: Embeddings pre-calcolati (opzionale)
             progress_callback: Callback(status: str, progress: float) per aggiornamenti
+
+        Returns:
+            Il numero dei chunk aggiunti (v1.16.3): se è meno di len(chunks)
+            qualcosa è andato storto e l'indice è incompleto.
         """
         if not chunks:
-            return
+            return 0
         if not self.ready():
             print(f"⚠️ Indicizzazione non fatta: {self.embedding_error}")
-            return
+            return 0
 
         if self.use_chromadb and self.collection:
+            total = len(chunks)
+            done = 0
             try:
-                total = len(chunks)
-                n_batches = math.ceil(total / CHROMA_BATCH_SIZE)
                 helper = get_embeddings_helper()  # None se st non disponibile
 
-                for b in range(n_batches):
-                    start = b * CHROMA_BATCH_SIZE
-                    end = min(start + CHROMA_BATCH_SIZE, total)
-                    batch = chunks[start:end]
+                # v1.16.3 — dal più lungo al più corto: in un blocco stanno
+                # chunk di lunghezza simile e il modello non perde tempo a
+                # riempire i corti fino alla misura del più lungo
+                order = sorted(range(total), key=lambda i: len(chunks[i].text), reverse=True)
+                total_chars = sum(len(c.text) for c in chunks) or 1
+                done_chars = 0
+                started = time.monotonic()
+
+                for start in range(0, total, EMBED_BATCH_SIZE):
+                    indexes = order[start:start + EMBED_BATCH_SIZE]
+                    batch = [chunks[i] for i in indexes]
 
                     ids = [chunk.id for chunk in batch]
                     documents = [chunk.text for chunk in batch]
                     metadatas = [chunk.to_dict() for chunk in batch]
 
-                    # Determina gli embedding del batch:
+                    # Determina gli embedding del blocco:
                     # 1. Espliciti (passati dal chiamante) → usa quelli
                     # 2. Helper multilingua disponibile → pre-computa con prefix "passage:"
                     # 3. Altrimenti → ChromaDB userà la sua embedding_function
-                    #    di default (no prefix, qualità inferiore su IT)
                     if embeddings:
-                        batch_emb = embeddings[start:end]
+                        batch_emb = [embeddings[i] for i in indexes]
                     elif helper is not None:
                         batch_emb = helper.encode_passages(documents)
                     else:
@@ -183,19 +206,98 @@ class SimpleVectorStore:
                         add_kwargs["embeddings"] = batch_emb
 
                     self.collection.add(**add_kwargs)
+                    done += len(batch)
+                    done_chars += sum(len(d) for d in documents)
 
                     if progress_callback:
-                        progress_callback(
-                            f"ChromaDB: batch {b + 1}/{n_batches} ({end}/{total} chunks)",
-                            end / total
-                        )
+                        status = f"🧮 Embedding: {done}/{total} chunk"
+                        if done < total:
+                            # il tempo che manca, dai blocchi già fatti
+                            elapsed = time.monotonic() - started
+                            remaining = elapsed / max(done_chars, 1) * (total_chars - done_chars)
+                            status += f" · mancano {format_remaining(remaining)}"
+                        progress_callback(status, done / total)
 
             except Exception as e:
                 print(f"❌ Errore aggiunta a ChromaDB: {e}")
+            return done
         else:
             # Fallback: store in memoria
             self.chunks.extend(chunks)
-    
+            return len(chunks)
+
+    # ------------------------------------------------------------------
+    # v1.16.3 — che cosa c'è nell'indice (vedi rag/index_info.py)
+    # ------------------------------------------------------------------
+
+    def _base_metadata(self) -> Dict[str, Any]:
+        return {
+            "description": "Knowledge Base for Wiki RAG",
+            "embedding_model": get_active_model_tag(),
+        }
+
+    def set_index_info(self, info: Dict[str, Any]) -> bool:
+        """
+        Registra i dati dell'indice nei metadati della raccolta. Stanno con la
+        raccolta: quando si svuota o si ricrea, spariscono con lei.
+        """
+        if not self.ready():
+            return False
+        if self.use_chromadb and self.collection:
+            try:
+                self.collection.modify(
+                    metadata={**self._base_metadata(), **index_info.to_metadata(info)}
+                )
+                return True
+            except Exception as e:
+                print(f"⚠️ Dati dell'indice non registrati: {e}")
+                return False
+        self._memory_index_info = {k: v for k, v in info.items() if v is not None}
+        return True
+
+    def get_index_info(self) -> Dict[str, Any]:
+        """
+        I dati dell'indice. Non legge i chunk: solo i metadati della raccolta.
+
+        Per un indice costruito prima della 1.16.3 (chunk presenti, nessun
+        dato) il numero dei documenti si ricava UNA volta dai «source»
+        distinti dei chunk e si registra; il resto resta non registrato.
+        """
+        if not self.ready():
+            return {}
+        if not (self.use_chromadb and self.collection):
+            return dict(self._memory_index_info)
+        try:
+            info = index_info.from_metadata(self.collection.metadata)
+            if "documents" not in info and self.collection.count() > 0:
+                info["documents"] = self._count_legacy_documents()
+                self.collection.modify(
+                    metadata={**(self.collection.metadata or self._base_metadata()),
+                              **index_info.to_metadata(info)}
+                )
+            return info
+        except Exception as e:
+            print(f"⚠️ Dati dell'indice non leggibili: {e}")
+            return {}
+
+    def _count_legacy_documents(self) -> int:
+        """I «source» distinti nei metadati dei chunk, letti a pagine."""
+        sources = set()
+        offset = 0
+        while True:
+            page = self.collection.get(
+                include=["metadatas"], limit=_LEGACY_SCAN_PAGE, offset=offset
+            )
+            metadatas = page.get("metadatas") or []
+            if not metadatas:
+                break
+            sources.update((m or {}).get("source") for m in metadatas)
+            offset += len(metadatas)
+            if len(metadatas) < _LEGACY_SCAN_PAGE:
+                break
+        sources.discard(None)
+        return len(sources)
+
     def search(
         self, 
         query: str, 
@@ -339,6 +441,7 @@ class SimpleVectorStore:
 
         self.chunks = []
         self.embeddings = []
+        self._memory_index_info = {}
     
     def is_empty(self) -> bool:
         """Verifica se il vector store è vuoto."""
