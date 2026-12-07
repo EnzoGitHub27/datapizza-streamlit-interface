@@ -100,6 +100,7 @@ v1.0.0 ✅ (2026-01-01)          Base interface + Multi-provider
    ├─→ v1.16.x 📋               + strada C di Annona, prova dal vivo documentata, eventuale sblocco di RAG e upload con rizzo-pii
    ├─→ v1.17.0 ✅ (2026-12-06)  + 🗂️ Più indici insieme: un indice per sorgente e il menu «Indice in uso»
    ├─→ v1.18.0 ✅ (2026-12-06)  + 🔄 «Aggiorna»: solo i file cambiati, e la ripresa di un'indicizzazione interrotta
+   ├─→ v1.18.1 ✅ (2026-12-07)  + 🧹 L'indice rifatto o cancellato non lascia la sua cartella sul disco; «Libera spazio» per quelle rimaste
    │
    └─→ v2.0.0 🎯 (Q2-Q3 2026)   + Semantic Layer + Knowledge Graph
 
@@ -114,15 +115,16 @@ v1.0.0 ✅ (2026-01-01)          Base interface + Multi-provider
 
 ## ✅ Completate
 
-### v1.16.3 → v1.18.0 — L'indice della Knowledge Base ✅
-**Data:** 2026-12-06, tre versioni nello stesso giorno. Vale per cartelle e vault; le wiki restano su «Rifai».
+### v1.16.3 → v1.18.1 — L'indice della Knowledge Base ✅
+**Data:** 2026-12-06, tre versioni nello stesso giorno, e la 1.18.1 il giorno dopo. Vale per cartelle e vault; le wiki restano su «Rifai».
 
 - [x] **v1.16.3 — l'indice che si vede**: il contatore dei documenti è giusto dopo un riavvio, aprire una conversazione salvata non reindicizza più, la barra dell'indicizzazione avanza con il tempo che manca; il banner e le statistiche dicono sorgente, data e parametri dell'indice. Chunk predefiniti a 1200/200
 - [x] **v1.17.0 — più indici insieme**: ogni vault, cartella o wiki ha il suo indice, e indicizzare una sorgente non tocca gli indici delle altre; il menu «Indice in uso», con «Rifai» e «Cancella»; rifare un indice non perde quello vecchio finché il nuovo non è completo. L'indice di prima si adotta così com'è
 - [x] **v1.18.0 — solo i file cambiati, e la ripresa**: «🔄 Aggiorna» ricalcola solo i file nuovi o cambiati (1,4 secondi contro 66–70 per rifare tutto, su un vault di 80 note); un'indicizzazione interrotta si riprende da dove era arrivata («▶️ Riprendi»)
-- [x] Test: `test_kb_index_visible` (21), `test_kb_more_indexes` (31), `test_kb_incremental` (47)
+- [x] **v1.18.1 — l'indice vecchio si toglie dal disco** (2026-12-07): la cartella dell'indice rifatto o cancellato si cancella, e «🧹 Libera spazio» toglie quelle rimaste dalle versioni di prima (da 277 a 102 MB sulla copia dell'indice di prova). Resta un limite di ChromaDB 1.4.1: i file dell'indice tolto restano aperti finché l'app è accesa
+- [x] Test: `test_kb_index_visible` (21), `test_kb_more_indexes` (31), `test_kb_incremental` (47), `test_kb_old_folders` (13)
 
-Documentazione: `CHANGELOG.md` (`[1.16.3]`, `[1.17.0]`, `[1.18.0]`, con i limiti), Capitoli 9 e 14 di `MANUALE_DeepAiUG.md` (i limiti al 14.5)
+Documentazione: `CHANGELOG.md` (`[1.16.3]`, `[1.17.0]`, `[1.18.0]`, `[1.18.1]`, con i limiti), Capitoli 9 e 14 di `MANUALE_DeepAiUG.md` (i limiti al 14.5)
 
 ---
 
