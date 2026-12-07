@@ -8,9 +8,9 @@ from pathlib import Path
 # VERSIONE
 # ============================================================================
 
-VERSION = "1.18.0"
+VERSION = "1.18.1"
 VERSION_STRING = f"v{VERSION}"
-VERSION_DESCRIPTION = "📚 «🔄 Aggiorna» ricalcola solo i file cambiati di un vault o di una cartella, e un'indicizzazione interrotta riprende da dove era arrivata. Gli indici fatti con la 1.17.0 si aggiornano così come sono; quelli più vecchi vanno rifatti una volta."
+VERSION_DESCRIPTION = "🧹 Un indice rifatto o cancellato non lascia più la sua cartella sul disco, e nel pannello della Knowledge Base «Libera spazio» toglie quelle rimaste dalle versioni di prima. Dalla 1.18.0: «🔄 Aggiorna» ricalcola solo i file cambiati, e un'indicizzazione interrotta riprende da dove era arrivata."
 
 # ============================================================================
 # PATHS
