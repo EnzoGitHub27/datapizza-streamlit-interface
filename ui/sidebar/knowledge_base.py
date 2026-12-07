@@ -64,6 +64,7 @@ KB_INDEX_DONE_KEY = "kb_index_done"
 KB_INDEX_SELECT_KEY = "kb_index_select"
 KB_INDEX_SYNCED_KEY = "kb_index_synced"
 KB_INDEX_PENDING_KEY = "kb_index_pending"
+KB_CLEANUP_PENDING_KEY = "kb_cleanup_pending"  # v1.18.1 — la conferma di «Libera spazio»
 KB_SOURCE_PRESELECT_KEY = "kb_source_preselect"
 NEW_SOURCE_LABEL = "➕ Indicizza una sorgente nuova"
 # v1.18.0 — quanto si aspetta che il lavoro interrotto da un clic finisca il
@@ -251,6 +252,9 @@ def render_knowledge_base_config(connection_type: str, base_url: str = "", conta
     if kb_manager:
         _render_interrupted(kb_manager, entries)
     entry = _render_index_menu(kb_manager, entries, entry)
+    # v1.18.1 — le cartelle di indici vecchi rimaste sul disco
+    if kb_manager:
+        _render_old_folders(kb_manager)
 
     # ========== d) UNA SORGENTE NUOVA ==========
     # Chiuso se c'è almeno un indice, aperto se non ce n'è nessuno (o se una
@@ -525,6 +529,45 @@ def _update(kb_manager, entry: dict, confirm_missing: bool = False):
         _container.error(result["message"])
     else:
         _container.warning(result["message"])
+
+
+def _render_old_folders(kb_manager):
+    """
+    v1.18.1 — Fino alla 1.18.0 ogni indice rifatto o cancellato lasciava la
+    sua cartella sul disco. Se ce ne sono, una riga lo dice («N cartelle di
+    indici vecchi, X MB») con «🧹 Libera spazio» e una conferma. Mai da sola;
+    se non c'è niente da togliere la riga non compare.
+    """
+    orphans = kb_manager.orphan_folders()
+    if not orphans.get("count"):
+        st.session_state.pop(KB_CLEANUP_PENDING_KEY, None)
+        return
+    text = index_info.orphans_text(orphans["count"], orphans["bytes"])
+    _container.caption(f"🗂️ Sul disco: {text} che nessun indice usa più.")
+    blocked = kb_manager.cleanup_blocked()
+    if blocked:
+        st.session_state.pop(KB_CLEANUP_PENDING_KEY, None)
+        _container.caption(f"Per liberare lo spazio aspetta: {blocked}.")
+        return
+    if _container.button(
+        "🧹 Libera spazio", key="kb_cleanup", use_container_width=True,
+        help="Cancella dal disco le cartelle degli indici rifatti o cancellati con le versioni "
+             "di prima. Gli indici che ci sono restano come sono; prima chiede conferma.",
+    ):
+        st.session_state[KB_CLEANUP_PENDING_KEY] = True
+    if not st.session_state.get(KB_CLEANUP_PENDING_KEY):
+        return
+    _container.warning(
+        f"🧹 Cancellare dal disco {text}? Sono resti di indici rifatti o cancellati: "
+        f"gli indici che ci sono e i documenti delle sorgenti non si toccano. Non si torna indietro."
+    )
+    if _container.button("✅ Libera spazio", key="kb_cleanup_yes", use_container_width=True):
+        st.session_state.pop(KB_CLEANUP_PENDING_KEY, None)
+        st.session_state[KB_INDEX_DONE_KEY] = index_info.cleaned_text(kb_manager.remove_orphan_folders())
+        st.rerun()
+    if _container.button("❌ Annulla", key="kb_cleanup_no", use_container_width=True):
+        st.session_state.pop(KB_CLEANUP_PENDING_KEY, None)
+        st.rerun()
 
 
 def _render_index_actions(kb_manager, entry: dict):
