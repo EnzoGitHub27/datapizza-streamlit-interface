@@ -1,5 +1,5 @@
 # rag/manager.py
-# DeepAiUG v1.18.0 - Knowledge Base Manager: un indice per sorgente, che si aggiorna
+# DeepAiUG v1.18.1 - Knowledge Base Manager: un indice per sorgente, che si aggiorna
 # ============================================================================
 
 import time
@@ -655,6 +655,18 @@ class KnowledgeBaseManager:
         if name == self.vector_store.active_name:
             self.documents, self.chunks, self.last_indexed = [], [], None
         return self.vector_store.delete_index(name)
+
+    def orphan_folders(self) -> Dict[str, Any]:
+        """v1.18.1 — Le cartelle di indici vecchi rimaste sul disco: quante e quanto pesano."""
+        return self.vector_store.orphan_folders()
+
+    def cleanup_blocked(self) -> Optional[str]:
+        """v1.18.1 — Perché adesso «Libera spazio» non si può fare, o None."""
+        return self.vector_store.cleanup_blocked()
+
+    def remove_orphan_folders(self) -> Dict[str, Any]:
+        """v1.18.1 — «Libera spazio»: toglie le cartelle di indici vecchi (mai da sola)."""
+        return self.vector_store.remove_orphan_folders()
 
     def _count_over_limit(self) -> Tuple[Optional[int], Optional[int]]:
         """

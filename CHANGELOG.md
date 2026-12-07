@@ -9,6 +9,39 @@ e il progetto aderisce a [Semantic Versioning](https://semver.org/lang/it/).
 ## [Unreleased]
 
 ---
+## [1.18.1] — 2026-12-07
+
+L'indice vecchio si toglie dal disco (giro 15), più i test e la ROADMAP del giro 14. Fino alla 1.18.0 ogni indice rifatto o cancellato lasciava sul disco la cartella dei suoi dati: ChromaDB lo toglie dal database, la cartella no. Nell'indice di prova c'erano 41 cartelle per un indice solo, 175 MB su 277. Ora la cartella dell'indice tolto si cancella, e quelle rimaste si tolgono con un pulsante
+
+> **Gli indici che hai restano come sono: non c'è niente da rifare.** Le cartelle vecchie già sul disco non si toccano da sole: le toglie solo «🧹 Libera spazio», dopo la conferma.
+
+### Corretto
+- **La cartella dell'indice tolto si cancella dal disco** (`rag/vector_store.py`). Vale per «♻️ Rifai» (l'indice vecchio), «🗑️ Cancella», «🗑️ Butta via», la raccolta provvisoria di un'indicizzazione fallita e quelle tolte all'avvio. In «Rifai» la cartella vecchia si toglie solo quando l'indice nuovo è al suo posto: se il calcolo si interrompe resta tutto com'era. Dopo 20 «Rifai» e 20 «Butta via» di prova le cartelle sono 2 per 2 indici (prima 42)
+- **Che cosa si può cancellare, e nient'altro:** una cartella che sta direttamente dentro `knowledge_base/vectorstore/`, ha per nome un UUID come lo scrive ChromaDB, non è un collegamento, e non è il segmento di nessuna raccolta presente nel database (`chroma.sqlite3`, tabella `segments`, letta in sola lettura). Se il database non si legge non si cancella niente. Nessun percorso viene dal testo scritto dall'utente
+- **Se la cancellazione non riesce l'app va avanti**: lo scrive nel terminale e la cartella resta per «Libera spazio»
+- **I test passano con il limite di serie di 1024 file aperti** (`tests/conftest.py`). Nei terminali dove `ulimit -n` dà 1024 (il valore di serie di Linux) la suite cadeva a metà con «OSError: [Errno 24] Too many open files», dalla 1.17.0. Ogni test apriva un ChromaDB in una cartella temporanea, e ChromaDB lo teneva aperto fino alla fine: 221 ChromaDB e 2.171 file aperti a fine suite. Ora ogni test, quando finisce, ferma i ChromaDB che ha aperto: il massimo lungo la suite è di 25 file aperti. Era un difetto dei test, non dell'app, che apre sempre le stesse due cartelle
+- **I test non aprono più `knowledge_base/chat_kb_vectorstore` della repo**: la KB Chat di ogni test sta in una cartella temporanea, come dalla 1.16.3 l'indice della Knowledge Base
+
+### Aggiunto
+- **«🧹 Libera spazio»** nel pannello «📚 Knowledge Base», sotto «Rifai» e «Cancella» (`ui/sidebar/knowledge_base.py`). Se sul disco ci sono cartelle che nessun indice usa più, una riga lo dice («🗂️ Sul disco: 41 cartelle di indici vecchi, 175 MB che nessun indice usa più.») con il pulsante e una conferma; poi il riepilogo («🧹 Spazio liberato: tolte 41 cartelle di indici vecchi, 175 MB.»). Mai da sola, nemmeno all'avvio. Se non c'è niente da togliere la riga non compare. Sulla copia dell'indice di prova: da 277 a 102 MB, da 41 cartelle a 1; l'indice dà ancora 80 documenti e 392 chunk e le ricerche rispondono come prima, anche dopo un riavvio
+- **La pulizia aspetta** se in una scheda qualunque c'è un'indicizzazione in corso, o se c'è un'indicizzazione a metà da riprendere o buttare via: la riga lo dice e il pulsante non c'è
+- **Una protezione nei test**: se lungo la suite i file aperti superano 256, la suite fallisce anche con tutti i test verdi, e in fondo dice dopo quale test («TROPPI FILE APERTI»)
+
+### Limiti
+- **I file dell'indice tolto restano aperti fino al riavvio dell'app.** ChromaDB 1.4.1 tiene in memoria l'indice di ogni raccolta che ha aperto, con i suoi 4 file, e non offre un modo per chiuderne uno solo: l'unico è fermare tutto il suo motore, che è condiviso da tutte le schede del browser, e questa versione non lo fa. Quindi ogni «Rifai», «Cancella» o «Butta via» lascia 4 file aperti finché l'app resta accesa (con il limite di serie di 1024 file aperti servono circa 230 «Rifai» senza riavviare per esaurirli). La cartella sparisce subito, ma **su Linux e macOS lo spazio dell'indice appena tolto torna davvero solo quando l'app si chiude**
+- **Su Windows un file aperto non si cancella**: lì la cartella dell'indice appena tolto può restare, e si toglie con «Libera spazio» dopo aver riavviato l'app. Non l'ho provato su Windows
+- **`chroma.sqlite3` non rimpicciolisce**: i chunk tolti lasciano il loro spazio nel file del database, come prima
+- **La KB Chat non è toccata**: «Libera spazio» guarda solo `knowledge_base/vectorstore/`, non `knowledge_base/chat_kb_vectorstore/`
+- Le cartelle vecchie pesano nel conto finché non premi «Libera spazio»: la riga le conta a ogni apertura del pannello
+
+### Test
+- `tests/test_kb_old_folders.py` (13): le cartelle dopo «Rifai» ripetuti, la cartella vecchia che resta finché il nuovo indice non è al suo posto, «Cancella», «Butta via» e le provvisorie tolte all'avvio, l'indice vicino che resta intatto, che cosa non si tocca mai (nomi non UUID, file, collegamenti, cartelle di raccolte vive), il database che non si legge, la cancellazione che fallisce, la provvisoria da riprendere che non è orfana e ferma la pulizia, un'altra scheda che indicizza, il pannello nell'app, e i file aperti dopo 20 «Rifai» (dove `/proc` non c'è si salta)
+
+### Documentazione
+- Manuale (intestazione, Cap. 8.1, 9.4, 14.1, 14.4, 14.5, Appendice B), README (novità, limiti, l'albero dei file: i file di test sono 34, non 22) e ROADMAP (una riga per la 1.18.1)
+- `ROADMAP.md`, che era ferma alla 1.16.0: le versioni dalla 1.16.1 alla 1.18.0 nell'elenco, e una voce per le tre versioni dell'indice della Knowledge Base
+
+---
 ## [1.18.0] — 2026-12-06
 
 Solo i file cambiati, e la ripresa (giro 13). Dalla 1.17.0 ogni sorgente ha il suo indice, ma «Rifai» ricalcolava ancora tutto: un minuto per un vault di 80 note, circa due ore (stimate) per uno di 2.929; e un'interruzione faceva ripartire da capo. Ora «🔄 Aggiorna» ricalcola solo i file nuovi o cambiati, e un'indicizzazione interrotta riprende da dove era arrivata. Vale per cartelle e vault.

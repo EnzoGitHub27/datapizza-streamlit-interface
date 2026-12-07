@@ -6,7 +6,7 @@
 > *"Non semplifica il pensare, ma lo allena."*
 > — Carmelo Quartarone, Innovation Senior Developer @ Cloudia Research
 
-[![Version](https://img.shields.io/badge/version-1.18.0-blue.svg)](https://github.com/EnzoGitHub27/datapizza-streamlit-interface/releases/tag/v1.18.0)
+[![Version](https://img.shields.io/badge/version-1.18.1-blue.svg)](https://github.com/EnzoGitHub27/datapizza-streamlit-interface/releases/tag/v1.18.1)
 [![Python](https://img.shields.io/badge/python-3.10+-green.svg)](https://python.org)
 [![Streamlit](https://img.shields.io/badge/streamlit-1.53-red.svg)](https://streamlit.io)
 [![License](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
@@ -64,6 +64,23 @@ Dalla 1.16.0 c'è un **ambiente ibrido**, **opzionale e spento per default**: pr
 - ♻️ **Architettura modulare** - Codice organizzato in packages
 
 ---
+
+### 🧹 Novità v1.18.1 — L'indice vecchio si toglie dal disco
+
+Fino alla 1.18.0 ogni indice rifatto o cancellato lasciava sul disco la cartella dei suoi dati: nel mio indice di prova c'erano 41 cartelle per un indice solo, 175 MB su 277. Ora:
+
+- la cartella dell'indice tolto **si cancella da sola** dopo «♻️ Rifai» (solo quando l'indice nuovo è al suo posto), «🗑️ Cancella» e «🗑️ Butta via»;
+- per le cartelle già rimaste, nel pannello «📚 Knowledge Base» compare la riga «🗂️ Sul disco: 41 cartelle di indici vecchi, 175 MB che nessun indice usa più.» con il pulsante **🧹 Libera spazio**, che chiede conferma. Non parte mai da sola. Sulla copia del mio indice: da 277 a 102 MB, con le stesse risposte di prima.
+
+Gli indici che hai restano come sono: non c'è niente da rifare.
+
+#### Limiti
+
+- **I file dell'indice tolto restano aperti finché l'app è accesa** (4 per ogni «Rifai», «Cancella» o «Butta via»): ChromaDB 1.4.1 non ha un modo per chiudere un indice solo. Su Linux e macOS lo spazio dell'indice appena tolto torna davvero alla chiusura dell'app.
+- **Su Windows un file aperto non si cancella**: la cartella dell'indice appena tolto può restare, e si toglie con «Libera spazio» dopo aver riavviato l'app. Su Windows non l'ho provato.
+- **`chroma.sqlite3` non rimpicciolisce**, e «Libera spazio» non guarda la KB Chat.
+
+Dettagli nel CHANGELOG `[1.18.1]` e nel manuale (Cap. 9.4, 14.4 e 14.5).
 
 ### 📚 Novità v1.18.0 — Solo i file cambiati, e la ripresa
 
@@ -398,7 +415,7 @@ Sistema completo per proteggere i tuoi documenti sensibili:
 
 ---
 
-## 🏗️ Architettura v1.18.0
+## 🏗️ Architettura v1.18.1
 
 ```
 datapizza-streamlit-interface/
@@ -439,7 +456,7 @@ datapizza-streamlit-interface/
 ├── rag/                      # 📁 Sistema RAG
 │   ├── models.py             # Document, Chunk
 │   ├── chunker.py            # TextChunker intelligente
-│   ├── vector_store.py       # ChromaDB + fallback; v1.17.0: un indice per sorgente
+│   ├── vector_store.py       # ChromaDB + fallback; v1.17.0: un indice per sorgente; v1.18.1: le cartelle degli indici tolti
 │   ├── index_info.py         # v1.16.3: i dati dell'indice; v1.17.0: i nomi delle raccolte, il menu
 │   ├── manager.py            # KnowledgeBaseManager; v1.18.0: update_index, resume_index
 │   ├── incremental.py        # v1.18.0: solo i file cambiati, la scrittura a gruppi, la ripresa
@@ -462,7 +479,7 @@ datapizza-streamlit-interface/
 │
 ├── tests/                    # 📁 Test suite (pytest, servizi simulati)
 │   ├── conftest.py, fakes_http.py
-│   └── test_*.py             # 22 file: KB Chat, persistenza, egress, rizzo-pii, Annona, chat…
+│   └── test_*.py             # 34 file: KB Chat, persistenza, egress, rizzo-pii, Annona, chat…
 │
 ├── docs/                     # 📁 Documentazione
 │   ├── SPEC_v1.16.0_hybrid.md     # SPEC dell'ambiente ibrido
