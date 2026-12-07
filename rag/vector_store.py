@@ -1,9 +1,12 @@
 # rag/vector_store.py
-# DeepAiUG v1.18.0 - Vector Store per RAG: un indice per sorgente
+# DeepAiUG v1.18.1 - Vector Store per RAG: un indice per sorgente
 # ============================================================================
 
 import json
+import shutil
+import sqlite3
 import time
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Callable
@@ -174,9 +177,177 @@ class SimpleVectorStore:
         """La raccolta `name` riletta da ChromaDB (senza funzione degli embedding), o None."""
         return next((c for c in self.client.list_collections() if c.name == name), None)
 
-    def _delete_if_exists(self, name: str):
-        if name in self._names():
-            self.client.delete_collection(name)
+    def _delete_if_exists(self, name: str, keep_folders: bool = False) -> List[str]:
+        """
+        Toglie la raccolta `name`, se c'è, e la cartella del suo indice.
+        Con keep_folders la cartella resta e tornano i suoi nomi: la toglie
+        dopo chi chiama, con _remove_folders (in «Rifai», solo quando
+        l'indice nuovo è al suo posto).
+        """
+        if name not in self._names():
+            return []
+        folders = self._segment_ids(name)
+        self.client.delete_collection(name)
+        if keep_folders:
+            return folders
+        self._remove_folders(folders)
+        return []
+
+    # ------------------------------------------------------------------
+    # v1.18.1 — le cartelle degli indici tolti
+    #
+    # ChromaDB 1.4.1 tiene l'indice di ogni raccolta in una cartella dentro
+    # quella del vectorstore, con il nome (un UUID) del suo segmento
+    # «vector» (tabella segments di chroma.sqlite3). Quando una raccolta
+    # viene tolta la cancella dal database ma lascia la cartella sul disco.
+    # Qui si cancella solo una cartella che: sta direttamente dentro la
+    # cartella del vectorstore, ha un nome a UUID, non è un collegamento, e
+    # non è il segmento di nessuna raccolta che c'è nel database. Se il
+    # database non si legge non si cancella niente.
+    # ------------------------------------------------------------------
+
+    def _db_query(self, sql: str, args=()) -> Optional[List[tuple]]:
+        """Una lettura (sola lettura) da chroma.sqlite3; None se non si riesce."""
+        db = Path(self.persist_path) / "chroma.sqlite3"
+        if not db.is_file():
+            return None
+        try:
+            con = sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True, timeout=5)
+            try:
+                return con.execute(sql, args).fetchall()
+            finally:
+                con.close()
+        except (sqlite3.Error, OSError, ValueError) as e:
+            print(f"⚠️ Database degli indici non leggibile: {e}")
+            return None
+
+    def _segment_ids(self, name: str) -> List[str]:
+        """I segmenti della raccolta `name`: fra questi c'è il nome della cartella del suo indice."""
+        rows = self._db_query(
+            "SELECT s.id FROM segments s JOIN collections c ON s.collection = c.id WHERE c.name = ?",
+            (name,),
+        )
+        return [str(r[0]) for r in rows or []]
+
+    def _live_segment_ids(self) -> Optional[set]:
+        """I segmenti di tutte le raccolte che ci sono (anche le provvisorie); None se non si sa."""
+        rows = self._db_query("SELECT id FROM segments")
+        return None if rows is None else {str(r[0]).lower() for r in rows}
+
+    def _is_removable(self, folder: Path, live: Optional[set]) -> bool:
+        """La regola: solo una cartella a UUID, figlia diretta, che nessuna raccolta usa."""
+        if live is None:
+            return False
+        try:
+            # il nome esatto che scrive ChromaDB: minuscolo, con i trattini
+            if str(uuid.UUID(folder.name)) != folder.name:
+                return False
+        except ValueError:
+            return False
+        try:
+            if folder.is_symlink() or not folder.is_dir():
+                return False
+            if folder.parent.resolve() != Path(self.persist_path).resolve():
+                return False
+        except OSError:
+            return False
+        return folder.name not in live
+
+    def _remove_folders(self, names) -> List[str]:
+        """
+        Cancella le cartelle `names` (nomi di segmenti di una raccolta appena
+        tolta) che la regola permette. Se una non si cancella (su Windows un
+        file ancora aperto non si cancella) l'app va avanti: lo scrive, e la
+        cartella resta per «Libera spazio». Torna i nomi di quelle tolte.
+        """
+        removed = []
+        if not names:
+            return removed
+        live = self._live_segment_ids()
+        for name in names:
+            folder = Path(self.persist_path) / str(name)
+            if not self._is_removable(folder, live):
+                continue
+            try:
+                shutil.rmtree(folder)
+                removed.append(folder.name)
+            except OSError as e:
+                print(f"⚠️ Cartella dell'indice tolto non cancellata (resta per «Libera spazio»): "
+                      f"{folder.name}: {e}")
+        return removed
+
+    @staticmethod
+    def _folder_bytes(folder: Path) -> int:
+        total = 0
+        try:
+            for item in folder.rglob("*"):
+                try:
+                    if item.is_file() and not item.is_symlink():
+                        total += item.stat().st_size
+                except OSError:
+                    pass
+        except OSError:
+            pass
+        return total
+
+    def orphan_folders(self) -> Dict[str, Any]:
+        """
+        Le cartelle di indici vecchi che nessuna raccolta usa più (lasciate
+        dalle versioni di prima, o da una cancellazione non riuscita):
+        {"count", "bytes", "names"}. Solo lettura.
+        """
+        empty = {"count": 0, "bytes": 0, "names": []}
+        if self.embedding_error or not (self.use_chromadb and self.client):
+            return empty
+        live = self._live_segment_ids()
+        if live is None:
+            return empty
+        try:
+            folders = sorted(Path(self.persist_path).iterdir())
+        except OSError:
+            return empty
+        found = [f for f in folders if self._is_removable(f, live)]
+        return {
+            "count": len(found),
+            "bytes": sum(self._folder_bytes(f) for f in found),
+            "names": [f.name for f in found],
+        }
+
+    def cleanup_blocked(self) -> Optional[str]:
+        """
+        Perché adesso «Libera spazio» non si può fare, o None. Non si pulisce
+        mentre in una scheda qualunque c'è un'indicizzazione in corso, né
+        finché c'è un'indicizzazione a metà da riprendere o buttare via.
+        """
+        if any(path == self.persist_path for path, _ in _working):
+            return "c'è un'indicizzazione in corso"
+        if self.list_interrupted():
+            return "c'è un'indicizzazione a metà: prima «Riprendi» o «Butta via»"
+        return None
+
+    def remove_orphan_folders(self) -> Dict[str, Any]:
+        """
+        «Libera spazio»: cancella le cartelle di orphan_folders(). Mai da
+        sola: la chiama solo il pulsante, dopo la conferma. Torna
+        {"count", "bytes", "failed", "blocked"}.
+        """
+        result = {"count": 0, "bytes": 0, "failed": 0, "blocked": self.cleanup_blocked()}
+        if result["blocked"]:
+            return result
+        for name in self.orphan_folders()["names"]:
+            folder = Path(self.persist_path) / name
+            # si riguarda il database a ogni cartella: una raccolta può nascere intanto
+            if not self._is_removable(folder, self._live_segment_ids()):
+                continue
+            size = self._folder_bytes(folder)
+            try:
+                shutil.rmtree(folder)
+                result["count"] += 1
+                result["bytes"] += size
+            except OSError as e:
+                result["failed"] += 1
+                print(f"⚠️ Cartella di un indice vecchio non cancellata: {name}: {e}")
+        return result
 
     def _cleanup_provisional(self):
         """
@@ -205,7 +376,7 @@ class SimpleVectorStore:
                     # si butta, il pannello propone «Riprendi» e «Butta via»
                     print(f"ℹ️ Indicizzazione interrotta, si può riprendere: {col.name}")
                 else:
-                    self.client.delete_collection(col.name)
+                    self._delete_if_exists(col.name)
                     print(f"ℹ️ Tolta una raccolta provvisoria rimasta: {col.name}")
         except Exception as e:
             print(f"⚠️ Raccolte provvisorie non controllate: {e}")
@@ -524,7 +695,7 @@ class SimpleVectorStore:
     def abort_index(self, provisional):
         """Butta la raccolta provvisoria: l'indice di prima resta com'era."""
         try:
-            self.client.delete_collection(provisional.name)
+            self._delete_if_exists(provisional.name)
         except Exception as e:
             print(f"⚠️ Raccolta provvisoria non tolta (lo sarà al prossimo avvio): {e}")
 
@@ -539,12 +710,16 @@ class SimpleVectorStore:
             provisional.modify(
                 metadata={**self._base_metadata(), **index_info.to_metadata(info)}
             )
+            old_folders = []
             for old in {name, *replaces}:
-                self._delete_if_exists(old)
+                old_folders += self._delete_if_exists(old, keep_folders=True)
             provisional.modify(name=name)
         except Exception as e:
             print(f"❌ Indice non messo al suo posto: {e}")
             return False
+        # v1.18.1 — la cartella dell'indice vecchio si toglie solo adesso che
+        # quello nuovo è al suo posto
+        self._remove_folders(old_folders)
         return self.use_index(name)
 
     def delete_index(self, name: str) -> bool:
