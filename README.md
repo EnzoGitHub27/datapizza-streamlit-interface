@@ -6,7 +6,7 @@
 > *"Non semplifica il pensare, ma lo allena."*
 > — Carmelo Quartarone, Innovation Senior Developer @ Cloudia Research
 
-[![Version](https://img.shields.io/badge/version-1.17.0-blue.svg)](https://github.com/EnzoGitHub27/datapizza-streamlit-interface/releases/tag/v1.17.0)
+[![Version](https://img.shields.io/badge/version-1.18.0-blue.svg)](https://github.com/EnzoGitHub27/datapizza-streamlit-interface/releases/tag/v1.18.0)
 [![Python](https://img.shields.io/badge/python-3.10+-green.svg)](https://python.org)
 [![Streamlit](https://img.shields.io/badge/streamlit-1.53-red.svg)](https://streamlit.io)
 [![License](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
@@ -65,6 +65,51 @@ Dalla 1.16.0 c'è un **ambiente ibrido**, **opzionale e spento per default**: pr
 
 ---
 
+### 📚 Novità v1.18.0 — Solo i file cambiati, e la ripresa
+
+Nel pannello «📚 Knowledge Base», per l'indice scelto, c'è un pulsante nuovo: **🔄 Aggiorna**. Confronta la cartella con l'indice e ricalcola **solo i file nuovi o cambiati**; toglie quelli che non ci sono più. Non chiede conferma, perché non butta via niente, e alla fine lascia un riepilogo:
+
+```
+🔄 Ultimo aggiornamento: 1 nuovo, 1 cambiato, 1 tolto, 78 invariati · 4 chunk ricalcolati in 1 s
+```
+
+E un'indicizzazione interrotta **riprende**: se l'app si chiude a metà, al giro dopo il pannello dice «⏸️ Indicizzazione di «X» interrotta: 13 file su 80» e propone **▶️ Riprendi** e **🗑️ Butta via**.
+
+> **Gli indici fatti con la 1.17.0 si aggiornano così come sono: non vanno rifatti.**
+>
+> **Gli indici più vecchi vanno rifatti una volta** (quelli adottati dalla 1.16.3 o da prima): «Aggiorna» lo dice e propone «Rifai». Nel frattempo rispondono come prima.
+
+Ho misurato sul mio portatile (i7, CPU), il 06/12/2026, su una copia di un vault di 80 note (392 chunk a 1200/200):
+
+| Che cosa | Tempo |
+|---|---|
+| Rifare tutto l'indice, dentro l'app | 66–70 s |
+| «Aggiorna» con una nota cambiata, una aggiunta, una tolta (4 chunk ricalcolati) | 1,4 s |
+| «Aggiorna» senza cambiamenti | 0,6 s |
+| «Riprendi» dopo un'interruzione a 224 chunk su 392 (ne mancavano 136) | 19 s |
+
+In più:
+
+- se la cartella **non si vede** (disco non collegato, vault spostato) «Aggiorna» non toglie niente e lo dice; se più della metà dei file risulta sparita, prima chiede conferma;
+- se dimensione dei chunk, modello degli embedding, estensioni o esclusioni non sono più quelli dell'indice, «Aggiorna» non parte: dice che cosa è cambiato e propone **♻️ Rifai** (che ha cambiato icona);
+- niente parte da solo: né all'avvio, né aprendo una conversazione.
+
+#### Limiti
+
+- **Le wiki restano su «Rifai»**: «Aggiorna» e «Riprendi» valgono per cartelle e vault.
+- **Un indice adottato dalla 1.16.3 o più vecchio va rifatto una volta**, poi si aggiorna.
+- **Un vault spostato o rinominato è una sorgente nuova**: va indicizzato da capo nel posto nuovo; l'indice vecchio resta nel menu, si interroga e si cancella.
+- **Per cambiare i parametri dei chunk serve «Rifai»**: «Aggiorna» usa quelli registrati con l'indice, non i cursori.
+- **Un file cambiato si ricalcola tutto**, anche per una riga sola.
+- **Un file modificato che tiene la stessa dimensione e la stessa data non viene visto** (raro: basta salvarlo di nuovo).
+- **Ogni «Aggiorna» rilegge l'elenco dei file dall'indice**: 3,3 secondi per un indice finto da 50.000 chunk di 2.929 file (misurato sul mio portatile, 06/12/2026). È il tempo minimo su un vault grande, anche se non è cambiato niente.
+- **«Aggiorna» scrive nell'indice vivo**: se viene interrotto l'indice resta interrogabile ma incompleto finché non lo premi di nuovo (il pannello lo dice).
+- **Un clic su un altro pulsante mentre indicizza ferma il lavoro** (è Streamlit): non si perde niente, ma va premuto «Riprendi».
+- **Un'indicizzazione rimasta a metà occupa spazio** finché non la riprendi o la butti via; la ripresa vale solo con gli stessi parametri, lo stesso modello e la cartella collegata.
+- **Sul vault grande (2.929 note) non l'ho ancora misurato**: i numeri veri sono su 80 note.
+
+Dettagli nel CHANGELOG `[1.18.0]` e nel manuale (Cap. 9 e 14, con il 14.5 «Limiti»).
+
 ### 📚 Novità v1.17.0 — Più indici insieme, e il menu degli indici già fatti
 
 Ogni vault, cartella o wiki ha **il suo indice**, e gli indici convivono: indicizzarne uno non cancella più gli altri. Nel pannello «📚 Knowledge Base» c'è un menu, **«Indice in uso»**, con gli indici già fatti:
@@ -74,11 +119,11 @@ Ogni vault, cartella o wiki ha **il suo indice**, e gli indici convivono: indici
 📁 Rifugio_Monteluce · 4 doc · 4 chunk · 06/12
 ```
 
-Ne scegli uno e fai subito le domande: **niente percorso da riscrivere, niente password, niente attesa**. Le risposte cercano solo nell'indice scelto. Sotto il menu ci sono le sue statistiche e due pulsanti, **🔄 Rifai** e **🗑️ Cancella**, tutti e due con conferma. Tutto quello che serve per indicizzare (tipo di sorgente, percorso, chunk, pulsante) sta nel riquadro richiudibile **«➕ Indicizza una sorgente nuova»**, chiuso se c'è almeno un indice.
+Ne scegli uno e fai subito le domande: **niente percorso da riscrivere, niente password, niente attesa**. Le risposte cercano solo nell'indice scelto. Sotto il menu ci sono le sue statistiche e due pulsanti, **♻️ Rifai** (🔄 fino alla 1.17.0) e **🗑️ Cancella**, tutti e due con conferma. Tutto quello che serve per indicizzare (tipo di sorgente, percorso, chunk, pulsante) sta nel riquadro richiudibile **«➕ Indicizza una sorgente nuova»**, chiuso se c'è almeno un indice.
 
 > **Gli indici già fatti restano: non c'è niente da rifare.** Al primo avvio con la 1.17.0 l'indice che hai compare nel menu e si interroga subito.
 >
-> **Gli indici fatti con la 1.17.0 serviranno così come sono** quando arriverà l'aggiornamento dei soli file cambiati (1.18.0): un vault grande si indicizza una volta sola, adesso.
+> **Gli indici fatti con la 1.17.0 servono così come sono** all'aggiornamento dei soli file cambiati, arrivato con la 1.18.0: un vault grande si indicizza una volta sola.
 
 In più:
 
@@ -353,7 +398,7 @@ Sistema completo per proteggere i tuoi documenti sensibili:
 
 ---
 
-## 🏗️ Architettura v1.17.0
+## 🏗️ Architettura v1.18.0
 
 ```
 datapizza-streamlit-interface/
@@ -396,9 +441,10 @@ datapizza-streamlit-interface/
 │   ├── chunker.py            # TextChunker intelligente
 │   ├── vector_store.py       # ChromaDB + fallback; v1.17.0: un indice per sorgente
 │   ├── index_info.py         # v1.16.3: i dati dell'indice; v1.17.0: i nomi delle raccolte, il menu
-│   ├── manager.py            # KnowledgeBaseManager
+│   ├── manager.py            # KnowledgeBaseManager; v1.18.0: update_index, resume_index
+│   ├── incremental.py        # v1.18.0: solo i file cambiati, la scrittura a gruppi, la ripresa
 │   ├── embeddings.py         # v1.15.0: embedding multilingua e5, scelta del device
-│   ├── vault.py              # F3: detect, scan, parse canvas, update incrementale
+│   ├── vault.py              # F3: detect, scan, parse canvas
 │   └── adapters/             # Sorgenti dati
 │       ├── base.py           # Classe base degli adapter
 │       ├── local_folder.py   # File locali

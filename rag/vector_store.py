@@ -1,9 +1,10 @@
 # rag/vector_store.py
-# DeepAiUG v1.17.0 - Vector Store per RAG: un indice per sorgente
+# DeepAiUG v1.18.0 - Vector Store per RAG: un indice per sorgente
 # ============================================================================
 
 import json
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Callable
 
@@ -36,6 +37,15 @@ ACTIVE_INDEX_FILE = "active_index.json"
 # browser (una scheda nuova non deve togliere la provvisoria di un'altra che
 # sta indicizzando).
 _cleaned_paths = set()
+# v1.18.0 — le raccolte su cui qualcuno sta scrivendo in questo momento, in
+# questo processo: (cartella, nome) → chi (lo store di quella scheda). Le
+# schede del browser stanno tutte nello stesso processo: così una scheda non
+# propone «Riprendi» né «Butta via» per un'indicizzazione che un'altra scheda
+# sta facendo, e non ci scrive sopra. Serve sapere anche CHI: se in una scheda
+# si preme un altro pulsante mentre indicizza, Streamlit fa ripartire subito
+# la pagina e il lavoro di prima si ferma solo alla fine del blocco in corso;
+# per qualche secondo la stessa scheda vede il proprio lavoro «ancora in corso».
+_working = {}
 # v1.16.3 — per un indice fatto prima della 1.16.3 i documenti si contano una
 # volta dai metadati dei chunk, a pagine di questa misura
 _LEGACY_SCAN_PAGE = 5000
@@ -170,10 +180,11 @@ class SimpleVectorStore:
 
     def _cleanup_provisional(self):
         """
-        All'avvio: le raccolte provvisorie rimaste da un'indicizzazione
-        interrotta si tolgono. Una provvisoria completa (i dati dell'indice
-        già scritti: l'app si è fermata proprio durante lo scambio) non si
-        butta, prende il posto che le spettava.
+        All'avvio: le raccolte provvisorie rimaste si tolgono, tranne due
+        casi. Una provvisoria completa (i dati dell'indice già scritti: l'app
+        si è fermata proprio durante lo scambio) prende il posto che le
+        spettava. E, dalla 1.18.0, una provvisoria di un'indicizzazione a
+        gruppi rimasta a metà resta: si può riprendere (list_interrupted).
         """
         if self.persist_path in _cleaned_paths:
             return
@@ -189,6 +200,10 @@ class SimpleVectorStore:
                 if complete and final not in names:
                     col.modify(name=final)
                     print(f"ℹ️ Indice «{final}» completato dopo un'interruzione.")
+                elif not complete and (col.metadata or {}).get(index_info.META_PREFIX + "building"):
+                    # v1.18.0 — un'indicizzazione a gruppi rimasta a metà: non
+                    # si butta, il pannello propone «Riprendi» e «Butta via»
+                    print(f"ℹ️ Indicizzazione interrotta, si può riprendere: {col.name}")
                 else:
                     self.client.delete_collection(col.name)
                     print(f"ℹ️ Tolta una raccolta provvisoria rimasta: {col.name}")
@@ -367,12 +382,20 @@ class SimpleVectorStore:
         Apre la raccolta provvisoria in cui si costruisce (o si rifà) l'indice
         `name`. L'indice che c'è già non viene toccato finché commit_index non
         mette la provvisoria al suo posto.
+
+        v1.18.0 — se un'altra scheda ci sta già scrivendo, non si apre (None).
+        Per cartelle e vault chi chiama ci scrive subito i dati della sorgente
+        con «building»: così, se resta a metà, non si butta all'avvio e si
+        può riprendere (list_interrupted).
         """
         if not self.ready() or not (self.use_chromadb and self.client):
             return None
         tmp_name = name + index_info.TMP_SUFFIX
+        if self.is_working(tmp_name):
+            print(f"⚠️ «{name}» è già in corso di indicizzazione in un'altra scheda")
+            return None
         try:
-            self._delete_if_exists(tmp_name)  # rimasta da un tentativo fallito
+            self._delete_if_exists(tmp_name)  # rimasta da un tentativo di prima
             kwargs = {"name": tmp_name, "metadata": self._base_metadata()}
             embedding_fn = get_embedding_function()
             if embedding_fn is not None:
@@ -381,6 +404,122 @@ class SimpleVectorStore:
         except Exception as e:
             print(f"❌ Raccolta provvisoria non creata: {e}")
             return None
+
+    # ------------------------------------------------------------------
+    # v1.18.0 — «Aggiorna» e la ripresa (il lavoro per file è in rag/incremental.py)
+    # ------------------------------------------------------------------
+
+    def is_working(self, name: str) -> bool:
+        """True se in questo processo qualcuno sta scrivendo nella raccolta `name`."""
+        return (self.persist_path, name) in _working
+
+    def is_mine(self, name: str) -> bool:
+        """True se a scrivere nella raccolta `name` è questo stesso store (questa scheda)."""
+        return _working.get((self.persist_path, name)) == id(self)
+
+    def wait_until_idle(self, name: str, timeout: float = 20.0) -> bool:
+        """
+        Aspetta che nessuno scriva più nella raccolta `name` (al massimo
+        `timeout` secondi). Serve quando è il lavoro di prima di questa stessa
+        scheda che si sta fermando: finisce il blocco in corso e smette.
+        """
+        deadline = time.monotonic() + timeout
+        while self.is_working(name):
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.2)
+        return True
+
+    @contextmanager
+    def working(self, name: str):
+        """Segna la raccolta `name` come «ci sto scrivendo», finché dura il blocco."""
+        key = (self.persist_path, name)
+        _working[key] = id(self)
+        try:
+            yield
+        finally:
+            _working.pop(key, None)
+
+    def open_index(self, name: str):
+        """La raccolta `name` aperta per scriverci (con la funzione degli embedding), o None."""
+        if not self.ready() or not (self.use_chromadb and self.client):
+            return None
+        try:
+            kwargs = {"name": name}
+            embedding_fn = get_embedding_function()
+            if embedding_fn is not None:
+                kwargs["embedding_function"] = embedding_fn
+            return self.client.get_collection(**kwargs)
+        except Exception as e:
+            print(f"⚠️ Indice «{name}» non apribile: {e}")
+            return None
+
+    def write_info(self, collection, info: Dict[str, Any]) -> bool:
+        """Scrive i dati dell'indice (tutti: quelli che mancano in `info` spariscono)."""
+        try:
+            collection.modify(metadata={**self._base_metadata(), **index_info.to_metadata(info)})
+            return True
+        except Exception as e:
+            print(f"⚠️ Dati dell'indice non registrati: {e}")
+            return False
+
+    def read_info(self, name: str) -> Dict[str, Any]:
+        """I dati registrati con la raccolta `name`, riletti da ChromaDB."""
+        fresh = self._fresh(name) if (self.use_chromadb and self.client) else None
+        return index_info.from_metadata(fresh.metadata) if fresh is not None else {}
+
+    def list_interrupted(self) -> List[Dict[str, Any]]:
+        """
+        Le indicizzazioni rimaste a metà che si possono riprendere: le
+        raccolte provvisorie di un'indicizzazione a gruppi. Ogni voce: name
+        (la provvisoria), final (il nome che avrà l'indice), info (sorgente,
+        parametri, file fatti e file in tutto), chunk_count, working (un'altra
+        scheda ci sta lavorando adesso; mine: è questa stessa scheda, il cui
+        lavoro di prima si sta fermando), stale (fatta con un altro modello
+        degli embedding: non si riprende). Solo metadati, mai i chunk.
+        """
+        if not self.ready() or not (self.use_chromadb and self.client):
+            return []
+        found = []
+        active_tag = get_active_model_tag()
+        try:
+            collections = self.client.list_collections()
+        except Exception as e:
+            print(f"⚠️ Raccolte provvisorie non leggibili: {e}")
+            return []
+        for col in collections:
+            metadata = col.metadata or {}
+            if not col.name.endswith(index_info.TMP_SUFFIX):
+                continue
+            if not metadata.get(index_info.META_PREFIX + "building"):
+                continue
+            if metadata.get(index_info.META_PREFIX + "at"):
+                continue  # completa: aspetta solo lo scambio
+            try:
+                found.append({
+                    "name": col.name,
+                    "final": col.name[: -len(index_info.TMP_SUFFIX)],
+                    "info": index_info.from_metadata(metadata),
+                    "chunk_count": col.count(),
+                    "working": self.is_working(col.name),
+                    "mine": self.is_mine(col.name),
+                    "embedding_model": metadata.get("embedding_model"),
+                    "stale": metadata.get("embedding_model") != active_tag,
+                })
+            except Exception as e:
+                print(f"⚠️ Raccolta provvisoria «{col.name}» non leggibile: {e}")
+        return found
+
+    def discard_interrupted(self, tmp_name: str) -> bool:
+        """«Butta via»: toglie una raccolta provvisoria rimasta a metà, e solo quella."""
+        if not tmp_name.endswith(index_info.TMP_SUFFIX) or self.is_working(tmp_name):
+            return False
+        try:
+            self._delete_if_exists(tmp_name)
+            return True
+        except Exception as e:
+            print(f"❌ Raccolta provvisoria non tolta: {e}")
+            return False
 
     def abort_index(self, provisional):
         """Butta la raccolta provvisoria: l'indice di prima resta com'era."""

@@ -5,7 +5,7 @@
 import re
 from typing import List
 
-from .models import Document, Chunk
+from .models import Document, Chunk, FILE_CHUNKS_FIELD
 from config import DEFAULT_CHUNK_SIZE, DEFAULT_CHUNK_OVERLAP
 
 
@@ -140,7 +140,12 @@ class TextChunker:
             # Safety check per evitare loop infiniti
             if start >= len(text) or (end == start + self.chunk_size and end < len(text)):
                 break
-        
+
+        # v1.18.0 — per cartelle e vault ogni chunk porta il numero dei chunk
+        # del suo file: serve a riconoscere un file scritto a metà
+        if chunks and document.metadata.get("rel_path"):
+            document.metadata[FILE_CHUNKS_FIELD] = len(chunks)
+
         return chunks
     
     def chunk_documents(self, documents: List[Document]) -> List[Chunk]:
