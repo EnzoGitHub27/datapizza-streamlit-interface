@@ -8,6 +8,18 @@ e il progetto aderisce a [Semantic Versioning](https://semver.org/lang/it/).
 ---
 ## [Unreleased]
 
+Niente di nuovo nell'app: i test e la ROADMAP (giro 14).
+
+### Corretto
+- **I test passano con il limite di serie di 1024 file aperti** (`tests/conftest.py`). Nei terminali dove `ulimit -n` dà 1024 (il valore di serie di Linux) la suite cadeva a metà con «OSError: [Errno 24] Too many open files», dalla 1.17.0. Ogni test apriva un ChromaDB in una cartella temporanea, e ChromaDB lo teneva aperto fino alla fine: 221 ChromaDB e 2.171 file aperti a fine suite. Ora ogni test, quando finisce, ferma i ChromaDB che ha aperto: il massimo lungo la suite è di 25 file aperti. Era un difetto dei test, non dell'app, che apre sempre le stesse due cartelle
+- **I test non aprono più `knowledge_base/chat_kb_vectorstore` della repo**: la KB Chat di ogni test sta in una cartella temporanea, come dalla 1.16.3 l'indice della Knowledge Base
+
+### Aggiunto
+- **Una protezione nei test**: se lungo la suite i file aperti superano 256, la suite fallisce anche con tutti i test verdi, e in fondo dice dopo quale test («TROPPI FILE APERTI»)
+
+### Documentazione
+- `ROADMAP.md`, che era ferma alla 1.16.0: le versioni dalla 1.16.1 alla 1.18.0 nell'elenco, e una voce per le tre versioni dell'indice della Knowledge Base
+
 ---
 ## [1.18.0] — 2026-12-06
 
