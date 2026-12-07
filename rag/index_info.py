@@ -1,5 +1,5 @@
 # rag/index_info.py
-# DeepAiUG v1.17.0 - Che cosa c'è negli indici della Knowledge Base
+# DeepAiUG v1.18.0 - Che cosa c'è negli indici della Knowledge Base
 # ============================================================================
 # v1.17.0 — ogni sorgente ha il suo indice, cioè la sua raccolta in ChromaDB,
 # con un nome stabile ricavato dal tipo e da una chiave della sorgente. Il
@@ -53,6 +53,13 @@ FIELDS = (
     "extensions",     # le estensioni lette (cartelle e vault)
     "exclusions",     # le cartelle escluse (cartelle e vault)
     "recursive",      # sottocartelle comprese
+    # v1.18.0 — «Aggiorna» e la ripresa
+    "seconds_chunks", # i chunk a cui si riferiscono i secondi (dopo un «Aggiorna»: solo i ricalcolati)
+    "last_update",    # il riepilogo dell'ultimo «Aggiorna», da tenere in vista
+    "updating",       # 1 mentre un «Aggiorna» scrive: se resta, l'ultimo è rimasto a metà
+    "building",       # 1 su una raccolta provvisoria che si riempie a gruppi: si può riprendere
+    "files_total",    # i file da indicizzare (raccolta provvisoria)
+    "files_done",     # i file già scritti (raccolta provvisoria)
 )
 # I campi che sono liste: nei metadati di ChromaDB stanno come testo JSON
 LIST_FIELDS = ("extensions", "exclusions")
@@ -80,6 +87,9 @@ DEFAULT_SECONDS_PER_CHUNK = 0.15
 # Oltre questa lunghezza l'embedder smette di leggere (512 token sono circa
 # 1.500-1.800 caratteri in italiano): un chunk più lungo non costa di più.
 _CHARS_AT_TOKEN_LIMIT = 1600
+# Sotto questo numero di chunk il tempo misurato non si usa per la stima (e,
+# dalla 1.18.0, un «Aggiorna» che ne ricalcola di meno non lo sostituisce)
+MIN_CHUNKS_FOR_TIMING = 20
 
 
 def to_metadata(info: Dict[str, Any]) -> Dict[str, Any]:
@@ -518,10 +528,110 @@ def seconds_per_chunk(
 
     try:
         seconds = float(info["seconds"])
-        chunks = int(info["chunks"])
+        # v1.18.0 — dopo un «Aggiorna» i secondi sono dei soli chunk ricalcolati
+        chunks = int(info.get("seconds_chunks") or info["chunks"])
         measured_size = int(info["chunk_size"])
-        if seconds > 0 and chunks >= 20:
+        if seconds > 0 and chunks >= MIN_CHUNKS_FOR_TIMING:
             return (seconds / chunks) * weight(chunk_size) / weight(measured_size)
     except (KeyError, TypeError, ValueError):
         pass
     return default * weight(chunk_size)
+
+
+# ----------------------------------------------------------------------------
+# v1.18.0 — «Aggiorna» (solo i file cambiati) e la ripresa: i testi
+# ----------------------------------------------------------------------------
+
+def thousands(number) -> str:
+    """«2.929»: i numeri grandi con il punto, come si scrivono in italiano."""
+    return f"{int(number):,}".replace(",", ".")
+
+
+def _plural(number: int, one: str, many: str) -> str:
+    return f"{thousands(number)} {one if int(number) == 1 else many}"
+
+
+def format_seconds(seconds: float) -> str:
+    """«6 s», «2 min 05 s», «1 h 10 min»."""
+    s = int(round(float(seconds)))
+    if s < 1:
+        return "meno di 1 s"
+    if s < 60:
+        return f"{s} s"
+    if s < 3600:
+        return f"{s // 60} min {s % 60:02d} s"
+    return f"{s // 3600} h {(s % 3600) // 60:02d} min"
+
+
+def found_text(counts: Dict[str, int]) -> str:
+    """
+    Che cosa ha trovato «Aggiorna» confrontando la cartella con l'indice:
+    «3 nuovi, 2 cambiati, 1 tolto, 2.894 invariati»; in più, solo se ci sono,
+    i file toccati senza cambiare contenuto e quelli rimasti a metà.
+    """
+    parts = [
+        _plural(counts.get("new", 0), "nuovo", "nuovi"),
+        _plural(counts.get("changed", 0), "cambiato", "cambiati"),
+        _plural(counts.get("removed", 0), "tolto", "tolti"),
+        _plural(counts.get("unchanged", 0), "invariato", "invariati"),
+    ]
+    if counts.get("touched"):
+        parts.append(_plural(counts["touched"], "toccato senza cambiare", "toccati senza cambiare"))
+    if counts.get("half"):
+        parts.append(_plural(counts["half"], "rimasto a metà e completato", "rimasti a metà e completati"))
+    return ", ".join(parts)
+
+
+def update_summary(counts: Dict[str, int], computed: int, seconds: float, reused: int = 0) -> str:
+    """
+    Il riepilogo di un «Aggiorna»:
+    «3 nuovi, 2 cambiati, 1 tolto, 2.894 invariati · 41 chunk ricalcolati in 6 s».
+    """
+    if computed:
+        work = f"{_plural(computed, 'chunk ricalcolato', 'chunk ricalcolati')} in {format_seconds(seconds)}"
+    else:
+        work = "nessun chunk ricalcolato"
+    if reused:
+        work += f", {_plural(reused, 'riusato', 'riusati')} da file uguali"
+    return f"{found_text(counts)} · {work}"
+
+
+def nothing_to_update_text(unchanged: int) -> str:
+    return f"Niente da aggiornare: {_plural(unchanged, 'file invariato', 'file invariati')}"
+
+
+def rebuild_reasons(info: Dict[str, Any], wanted: Dict[str, Any]) -> List[str]:
+    """
+    Quando l'aggiornamento parziale non vale: che cosa è diverso fra i dati
+    registrati con l'indice (`info`) e quelli con cui si lavorerebbe adesso
+    (`wanted`: chunk_size, chunk_overlap, extensions, exclusions, recursive).
+    Lista vuota se è tutto uguale. Il modello degli embedding lo confronta
+    chi apre ChromaDB (vedi «stale»).
+    """
+    reasons = []
+    for key, label in (("chunk_size", "la dimensione dei chunk"), ("chunk_overlap", "la sovrapposizione")):
+        if wanted.get(key) is None or info.get(key) is None:
+            continue
+        if int(wanted[key]) != int(info[key]):
+            reasons.append(f"{label} (era {int(info[key])}, ora {int(wanted[key])})")
+    for key, label in (("extensions", "le estensioni"), ("exclusions", "le cartelle escluse")):
+        if wanted.get(key) is None or info.get(key) is None:
+            continue
+        old, new = sorted(str(v) for v in info[key]), sorted(str(v) for v in wanted[key])
+        if old != new:
+            reasons.append(f"{label} (erano {', '.join(old) or 'nessuna'}; ora {', '.join(new) or 'nessuna'})")
+    if wanted.get("recursive") is not None and info.get("recursive") is not None:
+        if bool(wanted["recursive"]) != bool(info["recursive"]):
+            reasons.append("le sottocartelle (prima " + ("comprese" if info["recursive"] else "escluse")
+                           + ", ora " + ("comprese" if wanted["recursive"] else "escluse") + ")")
+    return reasons
+
+
+def interrupted_text(item: Dict[str, Any]) -> str:
+    """«Indicizzazione di «X» interrotta: 1.240 file su 2.929»."""
+    info = item.get("info") or {}
+    text = f"Indicizzazione di «{source_name(info)}» interrotta"
+    total = int(info.get("files_total") or 0)
+    if total:
+        text += f": {thousands(int(info.get('files_done') or 0))} file su {thousands(total)}"
+    return text

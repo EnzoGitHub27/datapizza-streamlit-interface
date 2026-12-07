@@ -9,6 +9,10 @@ import hashlib
 # v1.17.0 — i dati per file che LocalFolderAdapter mette nei metadati del
 # documento e che finiscono in ogni suo chunk
 FILE_FIELDS = ("rel_path", "file_size", "file_mtime_ns", "file_hash")
+# v1.18.0 — in più, quanti chunk ha il file: se nell'indice ce ne sono di meno
+# (una scrittura interrotta a metà) il file si riconosce come incompleto e
+# «Aggiorna» lo rifà. Lo scrive il chunker dopo aver tagliato il documento.
+FILE_CHUNKS_FIELD = "file_chunks"
 
 
 def file_fingerprint(file_path) -> str:
@@ -96,7 +100,20 @@ class Chunk:
         self.id = self._generate_id()
     
     def _generate_id(self) -> str:
-        """Genera ID univoco per il chunk basato su contenuto e posizione."""
+        """
+        Genera l'ID del chunk.
+
+        v1.18.0 — per cartelle e vault viene dal percorso RELATIVO alla
+        sorgente e dal numero del chunk: non dipende dal posto in cui sta la
+        cartella né dal testo. Fino alla 1.17.0 veniva dal percorso assoluto,
+        dal numero e dai primi 50 caratteri: quegli ID restano validi negli
+        indici già fatti, perché i chunk di un file si tolgono per rel_path e
+        non per ID (i due tipi convivono senza doppioni). Per le altre
+        sorgenti (wiki, chat) l'ID resta quello di prima.
+        """
+        rel_path = self.document.metadata.get("rel_path")
+        if rel_path:
+            return hashlib.md5(f"rel\n{rel_path}\n{self.chunk_index}".encode()).hexdigest()
         content = f"{self.document.path}_{self.chunk_index}_{self.text[:50]}"
         return hashlib.md5(content.encode()).hexdigest()
     
@@ -115,7 +132,7 @@ class Chunk:
         # percorso relativo alla sorgente, la dimensione, la data di modifica
         # e l'impronta del contenuto. Serviranno a ricalcolare solo i file
         # cambiati (giro 13) senza rifare l'indice. «source» resta com'è.
-        for key in FILE_FIELDS:
+        for key in FILE_FIELDS + (FILE_CHUNKS_FIELD,):
             value = self.document.metadata.get(key)
             if value is not None:
                 data[key] = value

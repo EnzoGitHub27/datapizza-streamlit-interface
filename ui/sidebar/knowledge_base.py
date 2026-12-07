@@ -1,6 +1,9 @@
 # ui/sidebar/knowledge_base.py
-# DeepAiUG v1.17.0 - Sidebar: il pannello della Knowledge Base
+# DeepAiUG v1.18.0 - Sidebar: il pannello della Knowledge Base
 # ============================================================================
+# 🆕 v1.18.0: «🔄 Aggiorna» ricalcola solo i file cambiati dell'indice scelto
+#    (cartelle e vault), e un'indicizzazione interrotta si può riprendere
+#    («▶️ Riprendi») o buttare via. Niente parte da solo.
 # 🆕 v1.17.0: più indici insieme. Il pannello ha un menu «Indice in uso» con
 #    gli indici già fatti (vault, cartelle, wiki) e, sotto, un riquadro
 #    richiudibile «➕ Indicizza una sorgente nuova» con tutto quello che c'era.
@@ -63,6 +66,9 @@ KB_INDEX_SYNCED_KEY = "kb_index_synced"
 KB_INDEX_PENDING_KEY = "kb_index_pending"
 KB_SOURCE_PRESELECT_KEY = "kb_source_preselect"
 NEW_SOURCE_LABEL = "➕ Indicizza una sorgente nuova"
+# v1.18.0 — quanto si aspetta che il lavoro interrotto da un clic finisca il
+# blocco in corso (un blocco da 32 chunk prende 3–8 secondi sulla CPU)
+WAIT_FOR_STOP_SECONDS = 30
 
 CHUNK_SIZE_STEP = 100
 CHUNK_OVERLAP_STEP = 50
@@ -241,6 +247,9 @@ def render_knowledge_base_config(connection_type: str, base_url: str = "", conta
         # un'altra scheda del browser ha rifatto o cancellato l'indice in uso
         kb_manager.vector_store.index_changed = None
         _container.info(changed)
+    # v1.18.0 — un'indicizzazione rimasta a metà: «Riprendi» o «Butta via»
+    if kb_manager:
+        _render_interrupted(kb_manager, entries)
     entry = _render_index_menu(kb_manager, entries, entry)
 
     # ========== d) UNA SORGENTE NUOVA ==========
@@ -383,20 +392,169 @@ def _rebuild_config(entry: dict):
     )
 
 
+def _render_interrupted(kb_manager, entries: list):
+    """
+    v1.18.0 — Le indicizzazioni rimaste a metà (l'app chiusa, un errore, un
+    clic altrove mentre lavorava). Quello che era già scritto è salvato in una
+    raccolta provvisoria: «Riprendi» riparte dai file che mancano, «Butta via»
+    la toglie. Non riprende mai da sola.
+    """
+    for item in kb_manager.list_interrupted():
+        info = item.get("info") or {}
+        shown = index_info.source_name(info)
+        if item.get("working") and item.get("mine"):
+            # È il lavoro di prima di questa stessa scheda: hai premuto altro
+            # mentre indicizzava. Streamlit ha già fatto ripartire la pagina,
+            # ma quel lavoro si ferma solo alla fine del blocco in corso
+            # (qualche secondo): lo si aspetta, poi si propone «Riprendi».
+            slot = _container.empty()
+            slot.info(f"⏳ Fermo l'indicizzazione di «{shown}»: finisce il blocco in corso…")
+            stopped = kb_manager.vector_store.wait_until_idle(item["name"], WAIT_FOR_STOP_SECONDS)
+            slot.empty()
+            if not stopped:
+                _container.info(
+                    f"⏳ L'indicizzazione di «{shown}» si sta ancora fermando: fra qualche "
+                    f"secondo, al prossimo clic, qui trovi «▶️ Riprendi»."
+                )
+                continue
+            item = next(
+                (i for i in kb_manager.list_interrupted() if i["name"] == item["name"]), None
+            )
+            if item is None:
+                continue
+            info = item.get("info") or {}
+        text = index_info.interrupted_text(item)
+        if item.get("working"):
+            _container.info("⏳ " + text.replace(" interrotta", " in corso in un'altra scheda") + ".")
+            continue
+        has_index = any(e["name"] == item["final"] for e in entries)
+        saved = int(item.get("chunk_count") or 0)
+        _container.warning(
+            f"⏸️ {text}. Quello che era già scritto è salvato"
+            + (f" ({index_info.thousands(saved)} chunk)" if saved else "")
+            + (": l'indice di prima resta in uso finché non finisce." if has_index else ".")
+        )
+        if _container.button(
+            "▶️ Riprendi", key=f"kb_resume_{item['name']}", use_container_width=True, type="primary",
+            help=f"Riparte dai file di «{shown}» che mancano, con i parametri di quando è "
+                 f"cominciata (chunk {index_info.format_params(info) or 'registrati'}). I file già "
+                 f"scritti si controllano: quelli cambiati nel frattempo si rifanno.",
+        ):
+            _resume(kb_manager, item)
+        if _container.button(
+            "🗑️ Butta via", key=f"kb_discard_{item['name']}", use_container_width=True,
+            help=f"Toglie il lavoro a metà di «{shown}», e solo quello: gli indici già fatti restano.",
+        ):
+            if kb_manager.discard_interrupted(item["name"]):
+                st.session_state[KB_INDEX_DONE_KEY] = f"🗑️ Indicizzazione a metà di «{shown}» buttata via."
+            st.rerun()
+
+
+def _resume(kb_manager, item: dict):
+    """«Riprendi»: la barra, la stima sui chunk che mancano, l'esito."""
+    plan_slot = _container.empty()
+    progress_bar = _container.progress(0, text="🔎 Controllo che cosa è già scritto…")
+
+    def _ui_progress(status: str, frac: float):
+        progress_bar.progress(min(frac, 1.0), text=status)
+
+    def _ui_plan(n_documents: int, n_chunks: int, eta_seconds: float):
+        _show_local_plan(plan_slot, n_documents, n_chunks, eta_seconds, resumed=True)
+
+    started = time.monotonic()
+    result = kb_manager.resume_index(item["name"], progress_callback=_ui_progress, plan_callback=_ui_plan)
+    if result["status"] == "done":
+        stats = kb_manager.get_stats()
+        st.session_state[KB_INDEX_DONE_KEY] = (
+            f"✅ Indicizzazione ripresa e completata: "
+            f"{index_info.counts_text(stats.get('document_count', 0), stats.get('chunk_count', 0))}; "
+            f"la ripresa ha preso {index_info.format_seconds(time.monotonic() - started)}"
+        )
+        st.session_state.pop(KB_CONVERSATION_NOTICE_KEY, None)
+        st.rerun()
+    progress_bar.empty()
+    plan_slot.empty()
+    (_container.error if result["status"] == "error" else _container.warning)(result["message"])
+
+
+def _update(kb_manager, entry: dict, confirm_missing: bool = False):
+    """
+    v1.18.0 — «Aggiorna»: dice che cosa ha trovato, mostra la barra con il
+    tempo che manca, e alla fine il riepilogo. Non chiede conferma, perché non
+    butta via niente; la chiede solo se più della metà dei file risulta
+    sparita. Se l'aggiornamento a pezzi non vale, propone «Rifai».
+    """
+    name = entry["name"]
+    plan_slot = _container.empty()
+    progress_bar = _container.progress(0, text="🔎 Confronto la cartella con l'indice…")
+
+    def _ui_progress(status: str, frac: float):
+        progress_bar.progress(min(frac, 1.0), text=status)
+
+    def _ui_plan(counts: dict, n_chunks: int, eta_seconds: float):
+        work = (
+            f"{index_info.thousands(n_chunks)} chunk da ricalcolare, {format_eta(max(1, eta_seconds))}"
+            if n_chunks else "nessun chunk da ricalcolare"
+        )
+        plan_slot.info(f"🔎 Trovati: {index_info.found_text(counts)}  \n⏱️ {work}")
+
+    result = kb_manager.update_index(
+        name, progress_callback=_ui_progress, plan_callback=_ui_plan, confirm_missing=confirm_missing
+    )
+    status = result["status"]
+    st.session_state.pop(KB_INDEX_PENDING_KEY, None)
+    if status == "done":
+        st.session_state[KB_INDEX_DONE_KEY] = result["message"]
+        st.rerun()
+    progress_bar.empty()
+    plan_slot.empty()
+    if status == "nothing":
+        _container.success(
+            f"{result['message']} (controllo fatto in {index_info.format_seconds(result.get('seconds', 0))})"
+        )
+    elif status == "rebuild":
+        # non parte: si dice perché e si propone «Rifai», con la stima
+        st.session_state[KB_INDEX_PENDING_KEY] = {"action": "rebuild", "name": name, "why": result["message"]}
+        st.rerun()
+    elif status == "confirm":
+        st.session_state[KB_INDEX_PENDING_KEY] = {
+            "action": "update_confirm", "name": name, "message": result["message"],
+        }
+        st.rerun()
+    elif status == "error":
+        _container.error(result["message"])
+    else:
+        _container.warning(result["message"])
+
+
 def _render_index_actions(kb_manager, entry: dict):
     """
-    v1.17.0 — Le due azioni dell'indice scelto, poco in vista: «Rifai
-    l'indice» (con la stima e una conferma) e «Cancella l'indice» (con
-    conferma, e solo quello).
+    Le azioni dell'indice scelto. v1.18.0 — «Aggiorna», la principale, a tutta
+    larghezza (solo per cartelle e vault); sotto, poco in vista, «Rifai» (con
+    la stima e una conferma) e «Cancella» (con conferma, e solo quello).
     """
     name = entry["name"]
     shown = index_info.entry_name(entry)
+    info = entry.get("info") or {}
+    updatable = index_info.is_recorded(info) and info.get("source_type", "local") == "local"
+    if updatable:
+        params = index_info.format_params(info)
+        if _container.button(
+            "🔄 Aggiorna", key="kb_index_update", use_container_width=True, type="primary",
+            help=f"Confronta la cartella di «{shown}» con l'indice e ricalcola solo i file "
+                 f"nuovi o cambiati; toglie quelli che non ci sono più. Parte subito, senza "
+                 f"conferma: non butta via niente. Usa i parametri registrati con l'indice"
+                 + (f" (chunk {params})" if params else "")
+                 + ", non i cursori di «Indicizza una sorgente nuova»: per cambiarli c'è «Rifai».",
+        ):
+            _update(kb_manager, entry)
     col_redo, col_del = _container.columns([2, 3])
     # etichette corte: nella barra laterale due pulsanti affiancati con
     # «…l'indice» vanno a capo lettera per lettera; il resto lo dice l'aiuto
     if col_redo.button(
-        "🔄 Rifai", key="kb_index_rebuild", use_container_width=True,
-        help=f"Rifai l'indice di «{shown}»: prima vedi la stima del tempo e confermi.",
+        "♻️ Rifai", key="kb_index_rebuild", use_container_width=True,
+        help=f"Rifai da capo l'indice di «{shown}»: prima vedi la stima del tempo e confermi."
+             + ("" if updatable else " Per le wiki «Aggiorna» non c'è: l'indice si rifà per intero."),
     ):
         st.session_state[KB_INDEX_PENDING_KEY] = {"action": "rebuild", "name": name}
     if col_del.button(
@@ -409,8 +567,17 @@ def _render_index_actions(kb_manager, entry: dict):
     if pending.get("name") != name:
         st.session_state.pop(KB_INDEX_PENDING_KEY, None)
         return
-    info = entry.get("info") or {}
     counts = index_info.counts_text(entry.get("document_count", 0), entry.get("chunk_count", 0))
+
+    if pending["action"] == "update_confirm":
+        # v1.18.0 — più della metà dei file dell'indice non si trova più: prima si chiede
+        _container.warning(pending.get("message", ""))
+        if _container.button("✅ Toglili e aggiorna", key="kb_index_update_yes", use_container_width=True):
+            _update(kb_manager, entry, confirm_missing=True)
+        if _container.button("❌ Annulla", key="kb_index_update_no", use_container_width=True):
+            st.session_state.pop(KB_INDEX_PENDING_KEY, None)
+            st.rerun()
+        return
 
     if pending["action"] == "delete":
         _container.warning(
@@ -429,7 +596,9 @@ def _render_index_actions(kb_manager, entry: dict):
             st.rerun()
         return
 
-    # rifare
+    # rifare (v1.18.0 — anche quando lo propone «Aggiorna»: allora dice perché)
+    if pending.get("why"):
+        _container.info(pending["why"])
     source_type, config, problem = _rebuild_config(entry)
     if problem:
         st.session_state.pop(KB_INDEX_PENDING_KEY, None)
@@ -987,7 +1156,7 @@ def _show_indexing_eta(source_type: str, config: dict):
         return
 
 
-def _show_local_plan(slot, n_documents: int, n_chunks: int, eta_seconds: float):
+def _show_local_plan(slot, n_documents: int, n_chunks: int, eta_seconds: float, resumed: bool = False):
     """
     v1.16.3 — La stima per cartelle e vault, dai chunk e non dai file: leggere
     e tagliare costa poco, poi chunk × secondi a chunk (tarati sull'ultima
@@ -995,8 +1164,9 @@ def _show_local_plan(slot, n_documents: int, n_chunks: int, eta_seconds: float):
     """
     model_tag = get_active_model_tag()
     short_model = model_tag.rsplit("/", 1)[-1] if "/" in model_tag else model_tag
+    what = "chunk** che mancano" if resumed else "chunk** da indicizzare"
     slot.info(
-        f"📁 **{n_documents} documenti**, **{n_chunks} chunk** da indicizzare  \n"
+        f"📁 **{n_documents} documenti**, **{n_chunks} {what}  \n"
         f"⏱️ Tempo stimato: **{format_eta(max(5, eta_seconds))}** "
         f"(modello: `{short_model}`)  \n"
         f"💡 CPU al 100% durante l'embedding — è normale, non chiudere l'app"
@@ -1078,7 +1248,16 @@ def _sync_source(source_type: str, config: dict):
             # v1.16.1 — senza il modello non si indicizza: la KB vecchia resta com'è
             _container.error(f"{_emb_err}  \nIndicizzazione non fatta.")
         else:
-            _container.error("❌ Errore indicizzazione")
+            fields = index_info.adapter_fields(adapter)
+            final = index_info.collection_name(fields["source_type"], fields["key"])
+            if any(i["final"] == final for i in kb_manager.list_interrupted()):
+                # v1.18.0 — quello che era già scritto non si butta più
+                _container.error(
+                    "❌ Errore indicizzazione: si è fermata a metà. Quello che era già scritto è "
+                    "salvato: al prossimo clic trovi «▶️ Riprendi» in cima al pannello."
+                )
+            else:
+                _container.error("❌ Errore indicizzazione")
 
 
 def _show_last_sync_info(source_type: str, config: dict):
@@ -1167,6 +1346,13 @@ def _render_new_source_note(source_type, source, api_path, namespaces, chunk_siz
     )
     if text:
         _container.caption(text)
+    # v1.18.0 — se di questa sorgente c'è un'indicizzazione a metà
+    final = index_info.collection_name(source_type, key) if key else None
+    if final and any(i["final"] == final for i in kb_manager.list_interrupted()):
+        _container.caption(
+            "⏸️ Di questa sorgente c'è un'indicizzazione rimasta a metà: «▶️ Riprendi», in cima "
+            "al pannello, la continua. Il pulsante qui sotto invece riparte da capo."
+        )
 
 
 def _render_kb_stats(entry: dict):
@@ -1199,6 +1385,14 @@ def _render_kb_stats(entry: dict):
         )
     when_params = index_info.when_params_text(info)
     _container.caption(f"🕐 {when_params[0].upper()}{when_params[1:]}")
+    # v1.18.0 — il riepilogo dell'ultimo «Aggiorna» resta in vista
+    if info.get("last_update"):
+        _container.caption(f"🔄 Ultimo aggiornamento: {info['last_update']}")
+    if info.get("updating"):
+        _container.caption(
+            "⚠️ L'ultimo aggiornamento è rimasto a metà: l'indice si può interrogare; "
+            "premi «🔄 Aggiorna» per finirlo."
+        )
     over_text = index_info.over_limit_text(info, chunk_count)
     if over_text:
         _container.caption(

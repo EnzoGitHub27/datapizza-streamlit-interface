@@ -9,6 +9,58 @@ e il progetto aderisce a [Semantic Versioning](https://semver.org/lang/it/).
 ## [Unreleased]
 
 ---
+## [1.18.0] — 2026-12-06
+
+Solo i file cambiati, e la ripresa (giro 13). Dalla 1.17.0 ogni sorgente ha il suo indice, ma «Rifai» ricalcolava ancora tutto: un minuto per un vault di 80 note, circa due ore (stimate) per uno di 2.929; e un'interruzione faceva ripartire da capo. Ora «🔄 Aggiorna» ricalcola solo i file nuovi o cambiati, e un'indicizzazione interrotta riprende da dove era arrivata. Vale per cartelle e vault.
+
+> **Gli indici fatti con la 1.17.0 si aggiornano così come sono: non vanno rifatti.** È la promessa scritta nel CHANGELOG `[1.17.0]`, e c'è un test apposta.
+>
+> **Gli indici più vecchi vanno rifatti una volta.** Un indice adottato dalla 1.16.3 o da prima (la raccolta `wiki_knowledge_base`) non ha nei chunk i dati dei file: «Aggiorna» lo dice («va rifatto una volta») e propone «Rifai». Continua a rispondere alle domande come prima.
+
+### Aggiunto
+- **«🔄 Aggiorna»**, il pulsante principale dell'indice scelto (`rag/incremental.py`, `rag/manager.py`: `update_index`). Confronta la cartella con l'indice e fa solo il necessario: i **file nuovi** si aggiungono; i **file cambiati** (dimensione o data diverse, e impronta del contenuto diversa) si tolgono e si rimettono; i **file toccati senza cambiare contenuto** (data diversa, stessa impronta) aggiornano solo la data, senza ricalcolare niente; i **file che non ci sono più** si tolgono; i **file uguali** non si toccano. Un file rinominato o spostato dentro la cartella è un file tolto più uno nuovo, ma se il contenuto è identico i suoi vettori si riusano. Non chiede conferma, perché non butta via niente: dice che cosa ha trovato, mostra la barra con il tempo che manca, e alla fine il riepilogo, che resta in vista sotto le statistiche: «🔄 Ultimo aggiornamento: 1 nuovo, 1 cambiato, 1 tolto, 78 invariati · 4 chunk ricalcolati in 1 s». Se non è cambiato niente: «✅ Niente da aggiornare: 80 file invariati»
+- **I tempi, misurati sul mio portatile (i7, CPU) il 06/12/2026** su una copia di un vault di 80 note (392 chunk a 1200/200): con una nota cambiata, una aggiunta e una tolta, **1,4 secondi** dal clic al riepilogo (4 chunk ricalcolati), contro 66–70 secondi per rifare tutto dentro l'app; senza cambiamenti, **0,6 secondi**
+- **La ripresa di un'indicizzazione interrotta.** Cartelle e vault si indicizzano a gruppi di file (circa 320 chunk per gruppo, con i chunk ordinati per lunghezza dentro il gruppo), e a ogni blocco di 32 chunk scritto il lavoro è salvato. Se l'app viene chiusa, se c'è un errore, o se premi un altro pulsante mentre lavora, al giro dopo il pannello dice «⏸️ Indicizzazione di «X» interrotta: 13 file su 80. Quello che era già scritto è salvato (256 chunk).» e propone **«▶️ Riprendi»** e **«🗑️ Butta via»**. «Riprendi» riparte dai chunk che mancano, con i parametri di quando era cominciata, e controlla i file già scritti: quelli cambiati nel frattempo si rifanno, quelli spariti si tolgono. Vale per la prima indicizzazione e per «Rifai»; con «Rifai» l'indice vecchio resta in uso fino alla fine, come nella 1.17.0. Ho misurato (06/12/2026): app fermata a 224 chunk su 392, alla ripresa ne mancavano 136, finiti in **19 secondi** invece di 66–70
+- **Un clic durante l'indicizzazione**: Streamlit fa ripartire subito la pagina mentre il lavoro di prima finisce il blocco in corso. Il pannello lo sa, lo aspetta («⏳ Fermo l'indicizzazione di «X»: finisce il blocco in corso…») e poi propone «Riprendi»
+- **Un aggiornamento interrotto non lascia file a metà.** L'indice resta interrogabile; sotto le statistiche compare «⚠️ L'ultimo aggiornamento è rimasto a metà … premi «🔄 Aggiorna» per finirlo». Al giro dopo il file che era a metà viene riconosciuto (ogni chunk sa quanti chunk ha il suo file) e completato, o rifatto se nel frattempo è cambiato
+- **Una protezione per la cartella che non si vede.** Se la cartella non c'è (disco non collegato, vault spostato) «Aggiorna» non toglie niente e lo dice. Se più della metà dei file dell'indice risulta sparita, prima chiede conferma, dicendo quanti sono: «⚠️ 61 file su 80 … non si trovano più … Li tolgo dall'indice?»
+- **Quando l'aggiornamento a pezzi non vale, «Aggiorna» non parte**: dice che cosa è cambiato (dimensione dei chunk, sovrapposizione, modello degli embedding, estensioni, esclusioni, sottocartelle) e propone «Rifai», con la stima. Per «Aggiorna» valgono i parametri registrati con l'indice, non i cursori: lo dice l'aiuto del pulsante
+- In ogni chunk di cartelle e vault, in più: `file_chunks`, il numero dei chunk del suo file. Fra i dati dell'indice: `seconds_chunks` (i chunk a cui si riferiscono i secondi misurati) e `last_update` (il riepilogo dell'ultimo «Aggiorna»)
+- Test: `test_kb_incremental` (47 test). Per ogni caso (file nuovo, cambiato, tolto, rinominato, spostato, toccato, svuotato, in una sottocartella, diventato escluso) dopo «Aggiorna» nell'indice ci sono esattamente i chunk di una ricostruzione da capo, e si contano gli embedding calcolati
+
+### Cambiato
+- **Gli ID dei chunk di cartelle e vault vengono dal percorso relativo alla sorgente** e dal numero del chunk (`rag/models.py`). Fino alla 1.17.0 venivano dal percorso assoluto e dai primi 50 caratteri del testo. I due tipi convivono nello stesso indice senza doppioni: i chunk di un file si tolgono per percorso relativo, non per ID. Wiki e KB delle chat tengono gli ID di prima
+- **Dopo un «Aggiorna»** documenti, chunk, chunk oltre il limite e data dell'indice si ricalcolano. I secondi a chunk, che servono alla stima, si misurano solo sui chunk ricalcolati, e solo se sono almeno 20: sotto, resta la misura di prima
+- **Un'indicizzazione che si ferma per un errore non butta più quello che ha scritto**: resta da riprendere. Fino alla 1.17.0 la raccolta provvisoria veniva tolta subito (errore) o all'avvio successivo (app chiusa). Le provvisorie delle wiki si tolgono ancora all'avvio
+- **«Rifai» ha l'icona ♻️** (era 🔄, che ora è di «Aggiorna»)
+- **Due schede del browser:** una scheda non propone «Riprendi» né «Butta via» per un'indicizzazione che un'altra sta facendo («⏳ … in corso in un'altra scheda»), e due schede non scrivono insieme nello stesso indice
+- **Il tempo di un'indicizzazione completa non è cambiato.** Ho misurato a macchina fredda (06/12/2026, 150 secondi di pausa prima di ogni misura, tre giri) il vault di 80 note a 1200/200: 43,4 · 43,7 · 44,0 s con la 1.18.0, contro 42,1 · 42,0 · 42,4 s per il solo modello, nello stesso giro e senza ChromaDB. La differenza, 1,3–1,8 secondi, è tutto quello che non è il modello. I 37 secondi della 1.16.3 erano con la macchina più fredda alla partenza (41–48 °C, oggi 51–54 °C)
+- Versione 1.18.0 (`config/constants.py`, `pyproject.toml`); il banner «✨ Novità» presenta «Aggiorna» e la ripresa
+
+### Tolto
+- `get_files_to_update` in `rag/vault.py`: guardava solo la data e nessuno la chiamava
+
+### Limiti
+- **Le wiki restano su «Rifai».** «Aggiorna» e «Riprendi» valgono per cartelle e vault. Per MediaWiki e DokuWiki l'indice si rifà per intero, e un'indicizzazione interrotta non si riprende: riparte da capo, come nella 1.17.0. Il motivo: per sapere se una pagina è cambiata bisogna comunque chiederla alla wiki, che è la parte lenta, e non ho avuto una wiki vera su cui provarlo
+- **Un indice adottato dalla 1.16.3 o più vecchio va rifatto una volta.** Nei suoi chunk mancano i dati dei file (dimensione, data, impronta): «Aggiorna» lo dice e propone «Rifai». Dopo, si aggiorna
+- **Un vault spostato o rinominato è una sorgente nuova.** L'indice è legato al percorso della cartella: quello vecchio resta nel menu (si interroga e si cancella, ma «Aggiorna» dice che la cartella non si vede), e la cartella nel posto nuovo va indicizzata da capo
+- **Per cambiare i parametri serve «Rifai».** «Aggiorna» usa dimensione dei chunk, sovrapposizione, estensioni ed esclusioni registrati con l'indice. Se nel frattempo la cartella è diventata un vault Obsidian (compare `.obsidian/`) le esclusioni non sono più quelle: «Aggiorna» non parte e propone «Rifai»
+- **Un file cambiato si ricalcola tutto**, anche per una riga sola: non si confrontano i singoli chunk
+- **Un file modificato che tiene la stessa dimensione e la stessa data non viene visto.** Il confronto guarda prima dimensione e data, e apre il file solo se una delle due è diversa. Succede di rado (uno strumento che rimette la data di prima): in quel caso basta salvare di nuovo il file, o «Rifai»
+- **Ogni «Aggiorna» rilegge l'elenco dei file dall'indice**, cioè i dati di tutti i chunk: ho misurato sul mio portatile (06/12/2026) 3,3 secondi per un indice finto da 50.000 chunk di 2.929 file. È il tempo minimo di un «Aggiorna» su un vault grande, anche quando non è cambiato niente
+- **«Aggiorna» scrive nell'indice vivo**, non in una copia. Mentre lavora, i file cambiati del gruppo in corso mancano per qualche secondo dalle risposte. Se viene interrotto l'indice resta interrogabile ma incompleto finché non premi di nuovo «Aggiorna» (il pannello lo dice). «Rifai», invece, tiene l'indice vecchio fino alla fine
+- **Un clic su un altro pulsante mentre indicizza o aggiorna ferma il lavoro** (è il modo di funzionare di Streamlit). Il lavoro fatto non si perde: il pannello aspetta qualche secondo che finisca il blocco in corso, poi propone «▶️ Riprendi»; per un «Aggiorna» basta premerlo di nuovo. Ma un'indicizzazione lunga va lasciata lavorare senza toccare altro
+- **Un'interruzione costa al massimo il blocco in corso** (32 chunk). La ripresa vale solo con gli stessi parametri e lo stesso modello degli embedding, e con la cartella collegata; altrimenti lo dice, e resta «Butta via»
+- **Un'indicizzazione rimasta a metà occupa spazio** sul disco finché non la riprendi o la butti via: non si toglie più da sola all'avvio
+- **Due copie dell'app aperte sulla stessa cartella `knowledge_base/`** (due processi, non due schede) non si coordinano: non usarle per indicizzare insieme la stessa sorgente
+- **Niente parte da solo:** né all'avvio né aprendo una conversazione. Se le note sono cambiate, l'indice resta quello di prima finché non premi «Aggiorna»
+- **Lo spazio su disco non torna**, come nella 1.17.0: i chunk tolti da un «Aggiorna» lasciano il loro spazio in ChromaDB
+- **Sul vault grande non l'ho ancora misurato.** I numeri veri di questa versione sono su un vault di 80 note; quelli per 2.929 note sono stime
+
+### Documentazione
+- Manuale (intestazione, Cap. 8.1, 9.1, 9.4, 14.1, 14.3, 14.4, 14.5 nuovo «Limiti», Appendice A, B e C) e README
+
+---
 ## [1.17.0] — 2026-12-06
 
 Più indici insieme, e il menu degli indici già fatti (giro 12). Fino alla 1.16.3 l'indice della Knowledge Base era uno solo: indicizzare una sorgente cancellava quella di prima, e per tornare a un vault bisognava riscriverne il percorso e ricalcolare tutto. Ora ogni sorgente ha il suo indice, gli indici convivono, e il pannello li propone in un menu.

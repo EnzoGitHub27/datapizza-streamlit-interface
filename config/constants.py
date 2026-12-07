@@ -8,9 +8,9 @@ from pathlib import Path
 # VERSIONE
 # ============================================================================
 
-VERSION = "1.17.0"
+VERSION = "1.18.0"
 VERSION_STRING = f"v{VERSION}"
-VERSION_DESCRIPTION = "📚 Più indici insieme: ogni vault, cartella o wiki ha il suo indice, e nel pannello della Knowledge Base li scegli da un menu senza riscrivere il percorso. Gli indici già fatti restano: niente da rifare."
+VERSION_DESCRIPTION = "📚 «🔄 Aggiorna» ricalcola solo i file cambiati di un vault o di una cartella, e un'indicizzazione interrotta riprende da dove era arrivata. Gli indici fatti con la 1.17.0 si aggiornano così come sono; quelli più vecchi vanno rifatti una volta."
 
 # ============================================================================
 # PATHS

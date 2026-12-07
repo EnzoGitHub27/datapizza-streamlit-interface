@@ -2,7 +2,9 @@
 # DeepAiUG v1.13.0 - F3 Vault Support
 # ============================================================================
 # Riconoscimento automatico vault Obsidian, LogSeq, Notion Export.
-# Filtro file per tipo vault, parser .canvas, aggiornamento incrementale.
+# Filtro file per tipo vault, parser .canvas.
+# (v1.18.0 — l'aggiornamento dei soli file cambiati sta in rag/incremental.py:
+# get_files_to_update, che guardava solo la data e che nessuno chiamava, non c'è più.)
 # ============================================================================
 
 import json
@@ -115,14 +117,3 @@ def parse_canvas_file(filepath: Path) -> str:
         return '\n\n'.join(t for t in testi if t)
     except Exception:
         return ''
-
-
-def get_files_to_update(folder_path: str,
-                        vault_info: dict,
-                        last_index_time: float) -> list:
-    """
-    Aggiornamento incrementale: ritorna solo i file
-    modificati dopo last_index_time (timestamp Unix).
-    """
-    tutti = scan_vault_files(folder_path, vault_info)
-    return [f for f in tutti if f.stat().st_mtime > last_index_time]

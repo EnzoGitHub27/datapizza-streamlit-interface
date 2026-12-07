@@ -1,5 +1,5 @@
 # rag/manager.py
-# DeepAiUG v1.17.0 - Knowledge Base Manager: un indice per sorgente
+# DeepAiUG v1.18.0 - Knowledge Base Manager: un indice per sorgente, che si aggiorna
 # ============================================================================
 
 import time
@@ -10,8 +10,9 @@ from .models import Document, Chunk
 from .adapters import WikiAdapter
 from .chunker import TextChunker
 from .vector_store import SimpleVectorStore
-from .embeddings import get_embeddings_helper, get_default_seconds_per_chunk
-from . import index_info
+from .embeddings import get_embeddings_helper, get_default_seconds_per_chunk, get_active_model_tag
+from . import index_info, incremental
+from . import vector_store as _vector_store
 from config import DEFAULT_TOP_K_RESULTS
 
 
@@ -96,6 +97,12 @@ class KnowledgeBaseManager:
         #    tempo è negli embedding, e la barra è quasi tutta per loro)
         if progress_callback:
             progress_callback("📂 Caricamento documenti...", 0.01)
+
+        # v1.18.0 — cartelle e vault si scrivono a gruppi di file, in una
+        # provvisoria che si può riprendere se resta a metà. Le wiki no:
+        # proseguono qui sotto, come nella 1.17.0.
+        if self._by_files(self.adapter):
+            return self._index_by_files(progress_callback, plan_callback)
 
         self.documents = self.adapter.load_documents()
 
@@ -185,6 +192,438 @@ class KnowledgeBaseManager:
             progress_callback("✅ Indicizzazione completata!", 1.0)
 
         return True
+
+    # ------------------------------------------------------------------
+    # v1.18.0 — cartelle e vault: a gruppi di file, «Aggiorna», «Riprendi»
+    # (il confronto e la scrittura per file sono in rag/incremental.py)
+    # ------------------------------------------------------------------
+
+    def _by_files(self, adapter) -> bool:
+        """True se la sorgente è una cartella e c'è ChromaDB: si lavora per file."""
+        return bool(
+            self.vector_store.use_chromadb
+            and hasattr(adapter, "file_stats")
+            and index_info.describe_adapter(adapter)[0] == "local"
+        )
+
+    def _index_by_files(self, progress_callback, plan_callback) -> bool:
+        """La prima indicizzazione, o «Rifai», di una cartella: tutto, in una provvisoria."""
+        fields = index_info.adapter_fields(self.adapter)
+        name = index_info.collection_name(fields["source_type"], fields["key"])
+        building = {
+            **fields,
+            "chunk_size": int(self.chunker.chunk_size),
+            "chunk_overlap": int(self.chunker.chunk_overlap),
+        }
+        provisional = self.vector_store.begin_index(name)
+        if provisional is None:
+            return False
+        # da qui la provvisoria è «a gruppi»: se resta a metà si può riprendere
+        self.vector_store.write_info(provisional, {**building, "building": 1})
+        with self.vector_store.working(provisional.name):
+            return self._fill(provisional, name, building, progress_callback, plan_callback, resumed=False)
+
+    def _fill(self, provisional, name, building, progress_callback, plan_callback, resumed: bool) -> bool:
+        """
+        Riempie la provvisoria con quello che le manca e, se alla fine è
+        completa, la mette al posto dell'indice. A ogni blocco scritto
+        registra a che punto è: se si interrompe, quello che c'è resta e si
+        riprende da lì.
+        """
+        store = self.vector_store
+        try:
+            plan = incremental.make_plan(provisional, self.adapter, self.chunker)
+        except Exception as e:  # noqa: BLE001
+            print(f"❌ Cartella non confrontata con la raccolta provvisoria: {e}")
+            return False
+        if plan.document_count == 0:
+            print("⚠️ Nessun documento trovato")
+            if not resumed:
+                store.abort_index(provisional)
+            return False
+
+        self.documents = list(plan.to_write)
+        self.chunks = plan.all_chunks()
+        if progress_callback:
+            progress_callback(f"📄 Trovati {plan.document_count} documenti", 0.03)
+
+        previous = self.find_index(building["source_type"], building["key"])
+        # v1.16.3 — la stima dai chunk, tarata sull'ultima indicizzazione
+        # registrata: quella di questa sorgente se c'è, altrimenti dell'indice in uso
+        estimate = plan.chunk_total * index_info.seconds_per_chunk(
+            (previous or {}).get("info") or store.get_index_info(),
+            self.chunker.chunk_size,
+            default=get_default_seconds_per_chunk(),
+        )
+        if plan_callback:
+            plan_callback(plan.document_count, plan.chunk_total, estimate)
+        if progress_callback:
+            progress_callback(f"📦 Creati {plan.chunk_total} chunks", 0.05)
+
+        before = store.read_info(provisional.name) if resumed else {}
+        base_seconds = float(before.get("seconds") or 0.0)
+        base_chunks = int(before.get("seconds_chunks") or 0)
+        already = plan.unchanged + len(plan.touched)
+
+        def _progress_info(outcome) -> Dict[str, Any]:
+            return {
+                **building,
+                "building": 1,
+                "files_total": plan.file_count,
+                "files_done": already + (outcome.files_done if outcome else 0),
+                "seconds": round(base_seconds + (outcome.seconds if outcome else 0.0), 1),
+                "seconds_chunks": base_chunks + (outcome.computed if outcome else 0),
+            }
+
+        store.write_info(provisional, _progress_info(None))
+
+        def _batch_cb(status: str, frac: float):
+            if progress_callback:
+                progress_callback(status, 0.05 + frac * 0.95)
+
+        try:
+            outcome = incremental.apply_plan(
+                provisional, plan, get_embeddings_helper(),
+                batch_size=_vector_store.EMBED_BATCH_SIZE,
+                progress_callback=_batch_cb,
+                on_progress=lambda o: store.write_info(provisional, _progress_info(o)),
+                subtract_over=False,
+            )
+        except Exception as e:  # noqa: BLE001
+            # v1.18.0 — la provvisoria NON si butta: i gruppi già scritti sono
+            # lavoro salvato, e il pannello propone «Riprendi». L'indice
+            # vecchio, se c'era, è intatto.
+            print(f"❌ Indicizzazione interrotta da un errore: {e}")
+            return False
+
+        expected = plan.kept_chunks + plan.chunk_total
+        written = provisional.count()
+        if written != expected:
+            print(f"❌ Indicizzazione incompleta: {written} chunk su {expected}")
+            return False
+
+        # Che cosa c'è nell'indice, scritto con l'indice
+        if resumed or not outcome.over_known:
+            # dopo una ripresa il conto fatto strada facendo non copre i
+            # gruppi di prima: si rifà sui testi della raccolta
+            over_limit, token_limit = incremental.count_over_in_collection(
+                provisional, get_embeddings_helper()
+            )
+        else:
+            over_limit, token_limit = outcome.over_added, outcome.token_limit or self._token_limit()
+        self.last_indexed = datetime.now().isoformat(timespec="microseconds")
+        progress = _progress_info(outcome)
+        info = {
+            **{k: v for k, v in building.items() if k != "building"},
+            "documents": plan.document_count,
+            "chunks": written,
+            "at": self.last_indexed,
+            "over_limit": over_limit,
+            "token_limit": token_limit,
+            "seconds": progress["seconds"],
+            "seconds_chunks": progress["seconds_chunks"] or None,
+        }
+        replaces = [previous["name"]] if previous and previous["name"] != name else []
+        if not store.commit_index(provisional, name, info, replaces=replaces):
+            return False
+        if progress_callback:
+            progress_callback("✅ Indicizzazione completata!", 1.0)
+        return True
+
+    def _token_limit(self) -> Optional[int]:
+        try:
+            helper = get_embeddings_helper()
+            return helper.count_over_limit([])[1] if helper is not None else None
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _from_info(self, info: Dict[str, Any]):
+        """
+        L'adapter e il chunker con i dati registrati con un indice: per
+        «Aggiorna» e «Riprendi» valgono quelli, non i cursori del pannello.
+        (None, None) se all'indice mancano (fatto prima della 1.17.0).
+        """
+        from .adapters import LocalFolderAdapter
+
+        if info.get("extensions") is None or info.get("chunk_size") is None:
+            return None, None
+        adapter = LocalFolderAdapter({
+            "folder_path": str(info["source"]),
+            "extensions": list(info["extensions"]),
+            "recursive": bool(info.get("recursive", True)),
+            "exclude_patterns": list(info.get("exclusions") or []),
+            "display_name": info.get("name"),
+        })
+        chunker = TextChunker(
+            chunk_size=int(info["chunk_size"]),
+            chunk_overlap=int(info.get("chunk_overlap") or 0),
+        )
+        return adapter, chunker
+
+    @staticmethod
+    def _wanted(adapter, chunker) -> Dict[str, Any]:
+        fields = index_info.adapter_fields(adapter)
+        return {
+            "chunk_size": int(chunker.chunk_size),
+            "chunk_overlap": int(chunker.chunk_overlap),
+            "extensions": fields.get("extensions"),
+            "exclusions": fields.get("exclusions"),
+            "recursive": fields.get("recursive"),
+        }
+
+    def update_index(
+        self,
+        name: str,
+        progress_callback: Callable[[str, float], None] = None,
+        plan_callback: Callable[[Dict[str, int], int, float], None] = None,
+        confirm_missing: bool = False,
+        adapter=None,
+        chunker: TextChunker = None,
+    ) -> Dict[str, Any]:
+        """
+        «Aggiorna»: confronta la cartella con l'indice `name` e ricalcola solo
+        i file nuovi o cambiati; toglie quelli che non ci sono più. Scrive
+        nell'indice vivo, che resta interrogabile.
+
+        Valgono i parametri registrati con l'indice (chunk, estensioni,
+        esclusioni, sottocartelle). Se `adapter` o `chunker` sono dati e non
+        coincidono con quelli registrati, non parte.
+
+        Restituisce un dizionario con «status»:
+          done      fatto: «summary» (il riepilogo), «counts», «computed», «seconds»
+          nothing   niente da fare: «message»
+          rebuild   l'aggiornamento parziale non vale: «reasons», e va rifatto
+          missing   la cartella non si vede: non si toglie niente
+          confirm   più della metà dei file risulta sparita: si chiede prima
+                    («missing», «indexed»); si richiama con confirm_missing=True
+          busy      un'altra scheda sta già scrivendo in questo indice
+          error     interrotto da un errore: quello che è scritto resta
+        In tutti i casi c'è «message», da mostrare.
+        """
+        store = self.vector_store
+        started = time.monotonic()
+        entry = next((e for e in self.list_indexes() if e["name"] == name), None)
+        if entry is None or not store.use_chromadb:
+            return {"status": "error", "message": "❌ Questo indice non c'è più."}
+        info = entry.get("info") or {}
+        shown = index_info.entry_name(entry)
+        if not index_info.is_recorded(info) or info.get("source_type", "local") != "local":
+            return {"status": "rebuild", "reasons": [], "message": (
+                f"ℹ️ «Aggiorna» vale per cartelle e vault. L'indice di «{shown}» si rifà per intero."
+            )}
+        if entry.get("stale"):
+            reason = (
+                f"il modello degli embedding (era {index_info._short_model(entry.get('embedding_model') or 'non registrato')}, "
+                f"ora {index_info._short_model(get_active_model_tag())})"
+            )
+            return {"status": "rebuild", "reasons": [reason], "message": (
+                f"⚠️ L'indice di «{shown}» non si può aggiornare: è cambiato {reason}. Va rifatto."
+            )}
+        if store.is_working(name):
+            return {"status": "busy", "message": (
+                f"ℹ️ L'indice di «{shown}» lo sta già aggiornando un'altra scheda."
+            )}
+        collection = store.open_index(name)
+        if collection is None:
+            return {"status": "error", "message": "❌ Questo indice non si apre."}
+
+        old_format = {"status": "rebuild", "reasons": [], "message": (
+            f"ℹ️ L'indice di «{shown}» va rifatto una volta: è stato costruito prima della "
+            f"versione 1.17.0 e non ha i dati dei file (dimensione, data, impronta) che "
+            f"servono per capire quali sono cambiati. Dopo, «Aggiorna» funziona."
+        )}
+        registered_adapter, registered_chunker = self._from_info(info)
+        try:
+            if registered_adapter is None or not incremental.has_file_data(collection):
+                return old_format
+        except Exception as e:  # noqa: BLE001
+            return {"status": "error", "message": f"❌ Indice non leggibile: {e}"}
+
+        folder = str(info["source"])
+        from pathlib import Path
+
+        if not Path(folder).is_dir():
+            return {"status": "missing", "message": (
+                f"⚠️ La cartella `{folder}` non si vede (spostata, rinominata, o su un disco "
+                f"non collegato). Non ho tolto niente: l'indice di «{shown}» è com'era e si "
+                f"può interrogare."
+            )}
+
+        reasons = index_info.rebuild_reasons(
+            info, self._wanted(adapter or registered_adapter, chunker or registered_chunker)
+        )
+        if reasons:
+            return {"status": "rebuild", "reasons": reasons, "message": (
+                f"⚠️ L'indice di «{shown}» non si può aggiornare a pezzi, perché rispetto a "
+                f"quando è stato fatto è cambiato: {'; '.join(reasons)}. Va rifatto."
+            )}
+        adapter, chunker = registered_adapter, registered_chunker
+
+        with store.working(name):
+            if progress_callback:
+                progress_callback("🔎 Leggo che cosa c'è nell'indice…", 0.0)
+
+            def _scan(done: int, total: int):
+                if progress_callback:
+                    progress_callback(
+                        f"🔎 Leggo che cosa c'è nell'indice: {index_info.thousands(done)} "
+                        f"chunk su {index_info.thousands(total)}", 0.0,
+                    )
+
+            try:
+                plan = incremental.make_plan(collection, adapter, chunker, _scan)
+            except Exception as e:  # noqa: BLE001
+                return {"status": "error", "message": f"❌ Confronto non riuscito: {e}"}
+            if plan.without_data:
+                return old_format
+
+            half_before = bool(info.get("updating"))
+            if plan.nothing and not half_before:
+                return {
+                    "status": "nothing", "counts": plan.counts,
+                    "seconds": time.monotonic() - started,
+                    "message": "✅ " + index_info.nothing_to_update_text(plan.unchanged),
+                }
+            if plan.mostly_missing and not confirm_missing:
+                return {
+                    "status": "confirm", "missing": len(plan.removed), "indexed": plan.indexed_files,
+                    "counts": plan.counts,
+                    "message": (
+                        f"⚠️ {index_info.thousands(len(plan.removed))} file su "
+                        f"{index_info.thousands(plan.indexed_files)} dell'indice di «{shown}» non "
+                        f"si trovano più in `{folder}`. Se la cartella è su un disco non collegato "
+                        f"o è stata svuotata per sbaglio, annulla. Li tolgo dall'indice?"
+                    ),
+                }
+
+            estimate = plan.to_compute * index_info.seconds_per_chunk(
+                info, chunker.chunk_size, default=get_default_seconds_per_chunk()
+            )
+            if plan_callback:
+                plan_callback(plan.counts, plan.to_compute, estimate)
+
+            # finché si scrive l'indice è segnato «in aggiornamento»: se il
+            # segno resta, l'ultimo aggiornamento è rimasto a metà
+            store.write_info(collection, {**info, "updating": 1})
+            try:
+                outcome = incremental.apply_plan(
+                    collection, plan, get_embeddings_helper(),
+                    batch_size=_vector_store.EMBED_BATCH_SIZE,
+                    progress_callback=progress_callback,
+                    subtract_over=bool(info.get("over_limit")) and not half_before,
+                )
+            except Exception as e:  # noqa: BLE001
+                print(f"❌ Aggiornamento interrotto da un errore: {e}")
+                return {"status": "error", "message": (
+                    f"❌ Aggiornamento di «{shown}» interrotto da un errore ({e}). Quello che "
+                    f"era già scritto resta e l'indice si può interrogare: premi di nuovo "
+                    f"«Aggiorna» per finire."
+                )}
+
+            # I dati dell'indice: documenti, chunk, oltre il limite e data si
+            # ricalcolano; i secondi solo sui chunk ricalcolati
+            new_info = {k: v for k, v in info.items() if k != "updating"}
+            new_info["documents"] = plan.document_count
+            new_info["chunks"] = collection.count()
+            new_info["at"] = self.last_indexed = datetime.now().isoformat(timespec="microseconds")
+            if half_before or not outcome.over_known:
+                # dopo un aggiornamento rimasto a metà il conto si rifà sui testi
+                over, limit = incremental.count_over_in_collection(collection, get_embeddings_helper())
+                new_info["over_limit"] = over
+                new_info["token_limit"] = limit if limit is not None else info.get("token_limit")
+            elif info.get("over_limit") is not None:
+                new_info["over_limit"] = max(
+                    0, int(info["over_limit"]) + outcome.over_added - outcome.over_removed
+                )
+            if outcome.computed >= index_info.MIN_CHUNKS_FOR_TIMING:
+                new_info["seconds"] = round(outcome.seconds, 1)
+                new_info["seconds_chunks"] = outcome.computed
+            elif info.get("seconds") is not None and not info.get("seconds_chunks"):
+                # i secondi di prima erano di tutti i chunk di allora: lo si
+                # scrive, perché il numero dei chunk adesso è un altro
+                new_info["seconds_chunks"] = int(info.get("chunks") or 0) or None
+            seconds = time.monotonic() - started
+            summary = index_info.update_summary(plan.counts, outcome.computed, seconds, outcome.reused)
+            new_info["last_update"] = summary
+            store.write_info(collection, new_info)
+            if progress_callback:
+                progress_callback("✅ Aggiornamento completato!", 1.0)
+            return {
+                "status": "done", "summary": summary, "counts": plan.counts,
+                "computed": outcome.computed, "reused": outcome.reused, "seconds": seconds,
+                "message": f"✅ Indice di «{shown}» aggiornato: {summary}",
+            }
+
+    def list_interrupted(self) -> List[Dict[str, Any]]:
+        """Le indicizzazioni rimaste a metà che si possono riprendere."""
+        return self.vector_store.list_interrupted()
+
+    def discard_interrupted(self, tmp_name: str) -> bool:
+        """«Butta via» una indicizzazione rimasta a metà."""
+        return self.vector_store.discard_interrupted(tmp_name)
+
+    def resume_index(
+        self,
+        tmp_name: str,
+        progress_callback: Callable[[str, float], None] = None,
+        plan_callback: Callable[[int, int, float], None] = None,
+    ) -> Dict[str, Any]:
+        """
+        «Riprendi»: riparte dai file che mancano nella raccolta provvisoria,
+        dopo aver controllato che quelli già scritti non siano cambiati nel
+        frattempo (quelli cambiati si rifanno, quelli spariti si tolgono). Se
+        i parametri o il modello non sono più quelli, non riprende e lo dice.
+
+        Restituisce {"status": "done" | "refused" | "missing" | "busy" | "error", "message": ...}.
+        """
+        store = self.vector_store
+        item = next((i for i in self.list_interrupted() if i["name"] == tmp_name), None)
+        if item is None:
+            return {"status": "error", "message": "❌ Questa indicizzazione interrotta non c'è più."}
+        info = item["info"]
+        shown = index_info.source_name(info)
+        if item["working"]:
+            return {"status": "busy", "message": f"ℹ️ «{shown}»: un'altra scheda ci sta già lavorando."}
+        if item["stale"]:
+            return {"status": "refused", "message": (
+                f"⚠️ L'indicizzazione di «{shown}» era cominciata con "
+                f"{index_info._short_model(item.get('embedding_model') or 'un altro modello')}, ora il "
+                f"modello degli embedding è {index_info._short_model(get_active_model_tag())}: non "
+                f"si può riprendere. Buttala via e indicizza di nuovo."
+            )}
+        from pathlib import Path
+
+        folder = str(info.get("source") or "")
+        if not Path(folder).is_dir():
+            return {"status": "missing", "message": (
+                f"⚠️ La cartella `{folder}` non si vede: non riprendo. Quello che era già "
+                f"scritto resta dov'è."
+            )}
+        adapter, chunker = self._from_info(info)
+        if adapter is None:
+            return {"status": "refused", "message": f"⚠️ «{shown}»: mancano i parametri, non si può riprendere."}
+        reasons = index_info.rebuild_reasons(info, self._wanted(adapter, chunker))
+        if reasons:
+            return {"status": "refused", "message": (
+                f"⚠️ Non riprendo l'indicizzazione di «{shown}»: rispetto a quando è cominciata "
+                f"è cambiato: {'; '.join(reasons)}. Buttala via e indicizza di nuovo."
+            )}
+        provisional = store.open_index(tmp_name)
+        if provisional is None:
+            return {"status": "error", "message": "❌ La raccolta provvisoria non si apre."}
+        self.adapter, self.chunker = adapter, chunker
+        building = {k: v for k, v in info.items() if k in (
+            "source", "source_type", "key", "name", "kind", "source_id",
+            "extensions", "exclusions", "recursive", "chunk_size", "chunk_overlap",
+        )}
+        with store.working(tmp_name):
+            ok = self._fill(provisional, item["final"], building, progress_callback, plan_callback, resumed=True)
+        if ok:
+            return {"status": "done", "message": "✅ Indicizzazione ripresa e completata."}
+        return {"status": "error", "message": (
+            f"❌ L'indicizzazione di «{shown}» si è fermata di nuovo. Quello che è scritto resta: "
+            f"si può riprendere ancora."
+        )}
 
     # ------------------------------------------------------------------
     # v1.17.0 — gli indici: l'elenco, quello in uso, cancellare
