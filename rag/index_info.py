@@ -1,5 +1,5 @@
 # rag/index_info.py
-# DeepAiUG v1.18.0 - Che cosa c'è negli indici della Knowledge Base
+# DeepAiUG v1.18.1 - Che cosa c'è negli indici della Knowledge Base
 # ============================================================================
 # v1.17.0 — ogni sorgente ha il suo indice, cioè la sua raccolta in ChromaDB,
 # con un nome stabile ricavato dal tipo e da una chiave della sorgente. Il
@@ -634,4 +634,43 @@ def interrupted_text(item: Dict[str, Any]) -> str:
     total = int(info.get("files_total") or 0)
     if total:
         text += f": {thousands(int(info.get('files_done') or 0))} file su {thousands(total)}"
+    return text
+
+
+# ----------------------------------------------------------------------------
+# v1.18.1 — le cartelle di indici vecchi rimaste sul disco («Libera spazio»)
+# ----------------------------------------------------------------------------
+
+def format_mb(size_bytes) -> str:
+    """«176 MB», «4,3 MB», «meno di 0,1 MB»."""
+    mb = float(size_bytes or 0) / (1024 * 1024)
+    if mb >= 10:
+        return f"{thousands(round(mb))} MB"
+    if mb >= 0.1:
+        return f"{mb:.1f}".replace(".", ",") + " MB"
+    return "meno di 0,1 MB"
+
+
+def _old_folders(count: int) -> str:
+    return _plural(count, "cartella di un indice vecchio", "cartelle di indici vecchi")
+
+
+def orphans_text(count: int, size_bytes: int) -> str:
+    """«40 cartelle di indici vecchi, 176 MB»."""
+    return f"{_old_folders(count)}, {format_mb(size_bytes)}"
+
+
+def cleaned_text(result: Dict[str, Any]) -> str:
+    """Il riepilogo di «Libera spazio»: quante cartelle e quanti MB ha tolto."""
+    count, failed = int(result.get("count") or 0), int(result.get("failed") or 0)
+    if result.get("blocked"):
+        return f"ℹ️ Spazio non liberato: {result['blocked']}."
+    text = (
+        f"🧹 Spazio liberato: {'tolta' if count == 1 else 'tolte'} "
+        f"{orphans_text(count, result.get('bytes') or 0)}."
+        if count else "ℹ️ Nessuna cartella tolta."
+    )
+    if failed:
+        text += (f" {_plural(failed, 'cartella non si è lasciata', 'cartelle non si sono lasciate')} "
+                 f"cancellare: riprova dopo aver riavviato l'app.")
     return text

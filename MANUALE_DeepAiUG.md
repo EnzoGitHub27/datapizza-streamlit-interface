@@ -5,13 +5,13 @@
 | | |
 |---|---|
 | **Prodotto** | DeepAiUG Chat 🧠 |
-| **Versione documentata** | v1.18.0 |
+| **Versione documentata** | v1.18.1 |
 | **Data manuale** | 2026-12-06 |
 | **Repository** | https://github.com/EnzoGitHub27/datapizza-streamlit-interface |
 | **Licenza** | MIT |
 | **Autore progetto** | Vincenzo Iodice (EnzoGitHub27) — community DeepAiUG |
 
-> Questo manuale è stato scritto e rivisto contro il codice della versione 1.16.0, l'8 novembre 2026, aggiornato lo stesso giorno per la 1.16.1 (le sette correzioni di sicurezza e dati: Cap. 9.3, 13, 14, 15, 16, 18, 20, 21 e Appendice B) il 10 novembre 2026 per la 1.16.2 (il ragionamento del modello: Cap. 12.2, 12.4, 13.2, Appendice A e B) il 6 dicembre 2026 per la 1.16.3 (l'indice della Knowledge Base che si vede: Cap. 9, 14, 18.2, Appendice A, B e C) lo stesso giorno per la 1.17.0 (più indici insieme e il menu degli indici già fatti: Cap. 8.1, 9.1, 9.3, 9.4, 14, 18.2 e Appendice C) e ancora lo stesso giorno per la 1.18.0 («Aggiorna», che ricalcola solo i file cambiati, e la ripresa di un'indicizzazione interrotta: Cap. 8.1, 9.1, 9.4, 14.1, 14.3, 14.4, il nuovo 14.5 «Limiti», Appendice A, B e C). Documenta esclusivamente le funzionalità effettivamente presenti nella versione 1.18.0; le funzionalità pianificate per v2.0.0 (Semantic Layer, Knowledge Graph, Docker, API REST, journaling riflessivo) **non** sono trattate perché non ancora implementate.
+> Questo manuale è stato scritto e rivisto contro il codice della versione 1.16.0, l'8 novembre 2026, aggiornato lo stesso giorno per la 1.16.1 (le sette correzioni di sicurezza e dati: Cap. 9.3, 13, 14, 15, 16, 18, 20, 21 e Appendice B) il 10 novembre 2026 per la 1.16.2 (il ragionamento del modello: Cap. 12.2, 12.4, 13.2, Appendice A e B) il 6 dicembre 2026 per la 1.16.3 (l'indice della Knowledge Base che si vede: Cap. 9, 14, 18.2, Appendice A, B e C) lo stesso giorno per la 1.17.0 (più indici insieme e il menu degli indici già fatti: Cap. 8.1, 9.1, 9.3, 9.4, 14, 18.2 e Appendice C) e ancora lo stesso giorno per la 1.18.0 («Aggiorna», che ricalcola solo i file cambiati, e la ripresa di un'indicizzazione interrotta: Cap. 8.1, 9.1, 9.4, 14.1, 14.3, 14.4, il nuovo 14.5 «Limiti», Appendice A, B e C) e il 7 dicembre 2026 per la 1.18.1 (la cartella dell'indice tolto che si cancella, e «Libera spazio»: Cap. 8.1, 9.4, 14.1, 14.4, 14.5 e Appendice B). Documenta esclusivamente le funzionalità effettivamente presenti nella versione 1.18.1; le funzionalità pianificate per v2.0.0 (Semantic Layer, Knowledge Graph, Docker, API REST, journaling riflessivo) **non** sono trattate perché non ancora implementate.
 
 ---
 
@@ -418,7 +418,7 @@ Tutti i percorsi sono relativi alla cartella di installazione (`~/DeepAiUG` con 
 | Percorso | Contenuto | Note |
 |---|---|---|
 | `conversations/` | Conversazioni salvate, un JSON per chat: `conv_YYYYMMDD_HHMMSS.json` | Backuppata dagli script di update |
-| `knowledge_base/vectorstore/` | Vector store ChromaDB della KB documentale (wiki/cartelle/vault) — `chroma.sqlite3` + cartelle UUID | Dalla 1.17.0 una collection per sorgente: `kb_<tipo>_<nome>_<impronta>` (es. `kb_local_ferrolago-brain_a4c06fb67e6c`); `wiki_knowledge_base` è quella di prima della 1.17.0, adottata col suo nome (Cap. 9.1). Una collection che finisce in `.tmp` è un'indicizzazione in corso o rimasta a metà: dalla 1.18.0 quella di una cartella o di un vault non si toglie da sola, si riprende o si butta via dal pannello (Cap. 14.4) |
+| `knowledge_base/vectorstore/` | Vector store ChromaDB della KB documentale (wiki/cartelle/vault) — `chroma.sqlite3` + cartelle UUID | Dalla 1.17.0 una collection per sorgente: `kb_<tipo>_<nome>_<impronta>` (es. `kb_local_ferrolago-brain_a4c06fb67e6c`); `wiki_knowledge_base` è quella di prima della 1.17.0, adottata col suo nome (Cap. 9.1). Una collection che finisce in `.tmp` è un'indicizzazione in corso o rimasta a metà: dalla 1.18.0 quella di una cartella o di un vault non si toglie da sola, si riprende o si butta via dal pannello (Cap. 14.4). Ogni cartella UUID è l'indice di una collection: dalla 1.18.1 quella di un indice tolto si cancella, e quelle rimaste dalle versioni di prima si tolgono con «🧹 Libera spazio» (Cap. 14.4) |
 | `knowledge_base/active_index.json` | L'indice in uso (dalla 1.17.0): il nome della sua collection | Se manca o indica un indice che non c'è più, vale il più recente. Si può cancellare |
 | `knowledge_base/chat_kb_vectorstore/` | Vector store ChromaDB della KB Chat | Collection: `deepaiug_chat_kb` |
 | `knowledge_base/chat_kb_meta.json` | Metadati indicizzazione KB Chat (`last_indexed`, `chats_indexed`, `total_chunks`) | |
@@ -504,7 +504,7 @@ Un file rinominato o spostato dentro la cartella è un file sparito più uno nuo
 - Se la scrittura si interrompe a metà, l'indicizzazione restituisce errore e **l'indice di prima resta com'era** (dalla 1.17.0; Cap. 9.1). Dalla 1.18.0, per cartelle e vault, quello che era già scritto non si butta: si riprende. Per le wiki la provvisoria si butta, come prima.
 - **Due schede del browser** (dalla 1.18.0): una scheda non propone «Riprendi» né «Butta via» per un'indicizzazione che un'altra scheda sta facendo, e due schede non scrivono insieme nello stesso indice. Vale dentro la stessa app: due copie dell'app avviate sulla stessa cartella non si coordinano.
 - **Due schede del browser** (dalla 1.17.0): se una rifà o cancella l'indice che l'altra ha in uso, l'altra rilegge l'elenco e lo dice («ℹ️ L'indice in uso è stato rifatto da un'altra scheda: ora uso quello nuovo.»), invece di un errore di ChromaDB.
-- **Lo spazio su disco dopo una cancellazione non torna subito**: ChromaDB toglie l'indice dal database ma lascia le cartelle UUID dei suoi dati e non rimpicciolisce `chroma.sqlite3`. Per riavere lo spazio, a app spenta e senza indici da tenere, si cancella `knowledge_base/vectorstore/`.
+- **Lo spazio su disco dopo una cancellazione** (dalla 1.18.1). ChromaDB toglie l'indice dal database ma lascia sul disco la cartella UUID dei suoi dati: ora la cancella l'app, subito dopo aver tolto l'indice (`SimpleVectorStore._remove_folders`); in «Rifai» solo quando l'indice nuovo è al suo posto. Si cancella soltanto una cartella che sta direttamente in `knowledge_base/vectorstore/`, ha per nome un UUID, non è un collegamento e non è il segmento di nessuna collection presente in `chroma.sqlite3` (tabella `segments`, letta in sola lettura); se il database non si legge non si cancella niente, e se la cancellazione non riesce l'app va avanti e lo scrive nel terminale. Le cartelle lasciate dalle versioni fino alla 1.18.0 non si toccano da sole: le toglie «🧹 Libera spazio» (Cap. 14.4). Restano due cose: `chroma.sqlite3` non rimpicciolisce, e ChromaDB 1.4.1 tiene aperti i 4 file dell'indice tolto finché l'app non si chiude (non ha un modo per chiudere un indice solo), quindi su Linux e macOS lo spazio dell'indice appena tolto torna davvero alla chiusura dell'app, e su Windows la sua cartella può restare fino a un «Libera spazio» dopo il riavvio (Cap. 14.5).
 - Retrieval: **top-k = 5** di default (regolabile 1–15 da UI, dalla 1.16.3; prima 1–10; slider visibile solo con la KB documentale attiva e indicizzata). **Non esistono soglie di similarità né reranker**: vengono restituiti sempre i k risultati più vicini.
 - KB Chat: stesso top-k, retrieval con **boost per rilevanza** (distanza divisa per 1.0/1.15/1.30 per rilevanza bassa/media/alta). Senza filtro si prendono i k risultati più vicini e il boost li **riordina** soltanto; con il **filtro per tipo** si prendono 3×k risultati e si filtrano dopo, quindi possono uscirne meno di k (anche nessuno).
 
@@ -550,8 +550,8 @@ L'app è pensata per **uso mono-utente locale**. Non ha login: "utente" è chiun
 All'apertura del browser (di norma `http://localhost:8501`) trovi:
 
 - **Tema "Matrix"**: sfondo verde scurissimo, testo verde-teal, titoli con effetto glitch e, se abilitata, la "pioggia" di caratteri in sottofondo (personalizzabile o disattivabile dal sistemista via `branding.yaml`).
-- **Titolo dinamico** che indica il backend attivo: `🧠 DeepAiUG Chat → Ollama 1.18.0` (locale), `→ Remote` o `→ {provider}` (cloud). Dalla 1.16.0, se il testo va «fuori casa» il titolo aggiunge « ☁️»: `→ OpenAI ☁️`, `→ Remote esterno ☁️` per un Remote host su Internet, `→ Ollama ☁️` per un Base URL locale che punta fuori.
-- **Banner novità** («✨ **Novità 1.18.0**: …») con le note della versione; con la Knowledge Base attiva al suo posto c'è il banner della KB (Cap. 14.1).
+- **Titolo dinamico** che indica il backend attivo: `🧠 DeepAiUG Chat → Ollama 1.18.1` (locale), `→ Remote` o `→ {provider}` (cloud). Dalla 1.16.0, se il testo va «fuori casa» il titolo aggiunge « ☁️»: `→ OpenAI ☁️`, `→ Remote esterno ☁️` per un Remote host su Internet, `→ Ollama ☁️` per un Base URL locale che punta fuori.
+- **Banner novità** («✨ **Novità 1.18.1**: …») con le note della versione; con la Knowledge Base attiva al suo posto c'è il banner della KB (Cap. 14.1).
 - **Indicatore di connessione** — dalla v1.15.2 per Local/Remote riflette la **destinazione reale** dell'URL (Cap. 20.0), non l'etichetta della modalità:
   - `🔒 Rete fidata - i dati restano nella tua rete ({host})` (verde: loopback, LAN, Tailscale)
   - `⚠️ Host esterno - i dati escono dalla tua rete verso {host}` (giallo: IP pubblico)
@@ -712,7 +712,7 @@ Nell'area principale:
 
 1. «🔍 Usa Knowledge Base» e la riga della privacy, come prima;
 2. dalla 1.18.0, solo se c'è un'indicizzazione rimasta a metà: l'avviso «⏸️ Indicizzazione di «…» interrotta: 13 file su 80…» con **▶️ Riprendi** e **🗑️ Butta via** (14.4);
-3. il menu **«Indice in uso»** con gli indici già fatti, e sotto le statistiche dell'indice scelto e i pulsanti **🔄 Aggiorna** (dalla 1.18.0, per cartelle e vault), **♻️ Rifai** e **🗑️ Cancella** (14.4);
+3. il menu **«Indice in uso»** con gli indici già fatti, e sotto le statistiche dell'indice scelto e i pulsanti **🔄 Aggiorna** (dalla 1.18.0, per cartelle e vault), **♻️ Rifai** e **🗑️ Cancella** (14.4); dalla 1.18.1, solo se sul disco ci sono cartelle di indici vecchi, la riga «🗂️ Sul disco: …» con **🧹 Libera spazio** (14.4);
 4. il riquadro richiudibile **«➕ Indicizza una sorgente nuova»**, con il tipo di sorgente, il percorso o l'indirizzo, i parametri dei chunk e il pulsante (14.2 e 14.3). È **chiuso se c'è almeno un indice, aperto se non ce n'è nessuno**;
 5. «⚙️ Parametri RAG» (14.4).
 
@@ -787,7 +787,9 @@ Per le **wiki** «Aggiorna» non c'è: l'indice si rifà per intero con «Rifai�
 **Altri due pulsanti, per l'indice scelto**, tutti e due con conferma:
 
 - **♻️ Rifai** (🔄 fino alla 1.17.0) — prima dice che cosa farà: «🔄 Rifaccio l'indice di «Ferrolago_Brain» con chunk 1200/200 (ora è 2000/200): circa 392 chunk, ~55s. L'indice di adesso resta in uso finché il nuovo non è completo; se interrompi, resta quello di adesso.», poi **✅ Rifai** / **❌ Annulla**. I chunk sono quelli dei cursori (nel riquadro «Indicizza una sorgente nuova»: se non li hai toccati, 1200/200). Per **cartelle e vault** usa il percorso, le estensioni e le esclusioni registrati con l'indice; se la cartella non c'è più (spostata, rinominata, disco non collegato) lo dice, e l'indice resta interrogabile. Per una **wiki di `wiki_sources.yaml`** usa la configurazione del file. Per una **wiki configurata a mano** dice di ripassare da «➕ Indicizza una sorgente nuova»: le credenziali non si conservano con l'indice, ed è giusto così. Per l'«indice precedente (sorgente non registrata)» dice di indicizzare la sua cartella dal riquadro, e poi quello vecchio si può cancellare.
-- **🗑️ Cancella** — «🗑️ Cancellare l'indice di «…» (N documenti | M chunks)? I documenti della sorgente non si toccano e gli altri indici restano. Per riaverlo va rifatto.», poi **✅ Cancella** / **❌ Annulla**. Cancella quell'indice e solo quello; se era in uso, passa al più recente fra quelli rimasti. ⚠️ Lo spazio su disco non torna subito (Cap. 9.4).
+- **🗑️ Cancella** — «🗑️ Cancellare l'indice di «…» (N documenti | M chunks)? I documenti della sorgente non si toccano e gli altri indici restano. Per riaverlo va rifatto.», poi **✅ Cancella** / **❌ Annulla**. Cancella quell'indice e solo quello; se era in uso, passa al più recente fra quelli rimasti. Dalla 1.18.1 la cartella dei suoi dati si cancella dal disco (Cap. 9.4).
+
+**«🧹 Libera spazio» (dalla 1.18.1).** Fino alla 1.18.0 ogni indice rifatto o cancellato lasciava sul disco la sua cartella. Se ce ne sono, sotto «Rifai» e «Cancella» compare una riga, per esempio «🗂️ Sul disco: 41 cartelle di indici vecchi, 175 MB che nessun indice usa più.», con il pulsante **🧹 Libera spazio**. Premuto, chiede: «🧹 Cancellare dal disco 41 cartelle di indici vecchi, 175 MB? Sono resti di indici rifatti o cancellati: gli indici che ci sono e i documenti delle sorgenti non si toccano. Non si torna indietro.», poi **✅ Libera spazio** / **❌ Annulla**. Alla fine il riepilogo: «🧹 Spazio liberato: tolte 41 cartelle di indici vecchi, 175 MB.». Non parte mai da sola, nemmeno all'avvio. Se c'è un'indicizzazione in corso (anche in un'altra scheda) o una rimasta a metà, la riga dice «Per liberare lo spazio aspetta: …» e il pulsante non c'è: prima «Riprendi» o «Butta via». Se non c'è niente da togliere la riga non compare. Ho provato su una copia del mio indice di prova (07/12/2026): da 277 a 102 MB, da 41 cartelle a 1, con le stesse risposte di prima.
 
 ℹ️ Nella barra laterale ci sono altri due pulsanti che si chiamano «🔄 Aggiorna»: quello dell'elenco dei modelli e quello del pannello di Annona. Quello dell'indice è dentro il pannello «📚 Knowledge Base», sotto le statistiche, largo quanto la barra.
 
@@ -797,7 +799,7 @@ In **⚙️ Parametri RAG** lo slider **"Documenti per query"** (1–15, default
 
 ## 14.5 Limiti
 
-Quello che la 1.18.0 non fa, o fa a certe condizioni:
+Quello che la 1.18.1 non fa, o fa a certe condizioni:
 
 - **Le wiki restano su «Rifai».** «Aggiorna» e «Riprendi» valgono per cartelle e vault. Per MediaWiki e DokuWiki l'indice si rifà per intero, e un'indicizzazione interrotta non si riprende: riparte da capo, come nella 1.17.0. Il motivo: per sapere se una pagina è cambiata bisogna comunque chiederla alla wiki, che è la parte lenta, e non ho avuto una wiki vera su cui provarlo
 - **Un indice adottato dalla 1.16.3 o più vecchio va rifatto una volta.** Nei suoi chunk mancano i dati dei file (dimensione, data, impronta): «Aggiorna» lo dice e propone «Rifai». Dopo, si aggiorna
@@ -812,7 +814,10 @@ Quello che la 1.18.0 non fa, o fa a certe condizioni:
 - **Un'indicizzazione rimasta a metà occupa spazio** sul disco finché non la riprendi o la butti via: non si toglie più da sola all'avvio
 - **Due copie dell'app aperte sulla stessa cartella `knowledge_base/`** (due processi, non due schede) non si coordinano: non usarle per indicizzare insieme la stessa sorgente
 - **Niente parte da solo:** né all'avvio né aprendo una conversazione. Se le note sono cambiate, l'indice resta quello di prima finché non premi «Aggiorna»
-- **Lo spazio su disco non torna**, come nella 1.17.0: i chunk tolti da un «Aggiorna» lasciano il loro spazio in ChromaDB
+- **Lo spazio dei chunk tolti non torna**: i chunk tolti da un «Aggiorna» o da una cancellazione lasciano il loro spazio in `chroma.sqlite3`, che non rimpicciolisce. Dalla 1.18.1 torna invece quello della cartella dell'indice tolto (Cap. 9.4)
+- **I file dell'indice tolto restano aperti finché l'app è accesa** (dalla 1.18.1 è scritto; succedeva anche prima). ChromaDB 1.4.1 tiene in memoria ogni indice che ha aperto, con 4 file, e non ha un modo per chiuderne uno solo: ogni «Rifai», «Cancella» o «Butta via» lascia 4 file aperti fino al riavvio. Con il limite di serie di Linux (1024 file aperti) servono circa 230 «Rifai» senza mai riavviare per esaurirli. Su Linux e macOS la cartella sparisce subito ma lo spazio dell'indice appena tolto torna davvero alla chiusura dell'app
+- **Su Windows un file aperto non si cancella**: la cartella dell'indice appena tolto può restare, e si toglie con «🧹 Libera spazio» dopo aver riavviato l'app. Su Windows non l'ho provato
+- **«Libera spazio» guarda solo la KB documentale** (`knowledge_base/vectorstore/`), non la KB Chat (`knowledge_base/chat_kb_vectorstore/`)
 - **Sul vault grande non l'ho ancora misurato.** I numeri veri di questa versione sono su un vault di 80 note; quelli per 2.929 note sono stime
 - Dalla 1.17.0: una wiki configurata a mano non si rifà con «Rifai» (si ripassa dal riquadro, riscrivendo le credenziali), e rifare un indice occupa per un po' lo spazio di due.
 
@@ -1224,7 +1229,9 @@ Dalla prova dal vivo (06/11/2026, rizzo-pii vero e OpenAI):
 | Nel menu «Indice in uso» una riga finisce con «· da rifare» | Indice fatto con un altro modello degli embedding (dalla 1.17.0 non viene più azzerato) | Sceglilo e premi ♻️ Rifai, oppure 🗑️ Cancella se non serve più |
 | «ℹ️ L'indice che era in uso non c'è più…» oppure «…è stato rifatto da un'altra scheda» | Un'altra scheda del browser ha cancellato o rifatto quell'indice | Niente: l'app ha già riletto l'elenco. Controlla nel menu quale indice è in uso |
 | ♻️ Rifai risponde «La cartella … non c'è più» | La cartella è stata spostata o rinominata, o il disco non è collegato | L'indice si può ancora interrogare. Per rifarlo indicizza la cartella nel posto nuovo (diventa un indice nuovo) e cancella quello vecchio |
-| Dopo aver cancellato un indice `knowledge_base/vectorstore/` occupa lo stesso spazio | ChromaDB lascia sul disco i file degli indici cancellati | A app spenta, e senza indici da tenere, cancellare `knowledge_base/vectorstore/` (Cap. 9.4) |
+| `knowledge_base/vectorstore/` occupa molto più spazio degli indici che ci sono | Fino alla 1.18.0 ogni indice rifatto o cancellato lasciava sul disco la sua cartella | Dalla 1.18.1: «🧹 Libera spazio» nel pannello della Knowledge Base (Cap. 14.4). `chroma.sqlite3` non rimpicciolisce (Cap. 14.5) |
+| La riga «🗂️ Sul disco: …» c'è ma il pulsante «🧹 Libera spazio» no | C'è un'indicizzazione in corso o rimasta a metà | Lasciala finire, oppure «▶️ Riprendi» o «🗑️ Butta via»; poi il pulsante compare |
+| Dopo «Rifai» o «Cancella» lo spazio non è tornato subito | ChromaDB tiene aperti i file dell'indice tolto finché l'app è accesa | Chiudi e riavvia l'app; su Windows, dopo il riavvio, «🧹 Libera spazio» (Cap. 14.5) |
 | Dopo l'aggiornamento alla 1.17.0 non so se devo rifare l'indice | — | No: l'indice di prima si adotta e compare nel menu (Cap. 9.1) |
 | Dopo l'aggiornamento alla 1.18.0 non so se devo rifare l'indice | — | Se è stato fatto con la 1.17.0, no: si aggiorna così com'è. Se è più vecchio (adottato dalla 1.16.3 o da prima), una volta sì: «Aggiorna» lo dice e propone «Rifai» |
 | 🔄 Aggiorna risponde «va rifatto una volta» | Indice costruito prima della 1.17.0: nei chunk mancano i dati dei file | Conferma «✅ Rifai» qui sotto. Dopo, «Aggiorna» funziona |
