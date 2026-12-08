@@ -351,7 +351,8 @@ class KnowledgeBaseManager:
             "folder_path": str(info["source"]),
             "extensions": list(info["extensions"]),
             "recursive": bool(info.get("recursive", True)),
-            "exclude_patterns": list(info.get("exclusions") or []),
+            # v1.19.0 — l'elenco registrato, così com'è (anche vuoto)
+            "exclude_patterns": None if info.get("exclusions") is None else list(info["exclusions"]),
             "display_name": info.get("name"),
         })
         chunker = TextChunker(
@@ -553,6 +554,99 @@ class KnowledgeBaseManager:
                 "computed": outcome.computed, "reused": outcome.reused, "seconds": seconds,
                 "message": f"✅ Indice di «{shown}» aggiornato: {summary}",
             }
+
+    # ------------------------------------------------------------------
+    # v1.19.0 — le cartelle escluse si cambiano dal pannello
+    # ------------------------------------------------------------------
+
+    def exclusions_of(self, entry: Dict[str, Any]) -> List[str]:
+        """
+        Le cartelle escluse di un indice, così come sono registrate. Per un
+        indice che non le ha (fatto con la 1.16.3) quelle di serie del tipo
+        di vault riconosciuto, se la cartella c'è.
+        """
+        from pathlib import Path
+        from .vault import default_exclusions
+
+        info = entry.get("info") or {}
+        if info.get("exclusions") is not None:
+            return [str(p) for p in info["exclusions"]]
+        source = str(info.get("source") or "")
+        return default_exclusions(source) if source and Path(source).is_dir() else []
+
+    def set_exclusions(self, name: str, patterns: List[str]) -> Dict[str, Any]:
+        """
+        «Salva» del campo «Cartelle escluse»: registra l'elenco con l'indice
+        `name` e conta, sul disco e senza calcolare embedding, quanti file
+        usciranno e quanti entreranno al prossimo «Aggiorna». Non fa partire
+        niente e non tocca i chunk.
+
+        Restituisce {"status": "saved" | "same" | "busy" | "error", "message",
+        e con "saved": "out", "incoming"}.
+        """
+        store = self.vector_store
+        entry = next((e for e in self.list_indexes() if e["name"] == name), None)
+        if entry is None or not store.use_chromadb:
+            return {"status": "error", "message": "❌ Questo indice non c'è più."}
+        info = entry.get("info") or {}
+        shown = index_info.entry_name(entry)
+        if not index_info.is_recorded(info) or info.get("source_type", "local") != "local":
+            return {"status": "error", "message": (
+                f"ℹ️ Le cartelle escluse valgono per cartelle e vault, non per «{shown}»."
+            )}
+        if store.is_working(name):
+            return {"status": "busy", "message": (
+                f"ℹ️ L'indice di «{shown}» lo sta aggiornando un'altra scheda: riprova quando ha finito."
+            )}
+        old = self.exclusions_of(entry)
+        new = [str(p) for p in patterns]
+        if new == old and info.get("exclusions") is not None:
+            return {"status": "same", "message": "ℹ️ Le cartelle escluse sono quelle di prima: niente da salvare."}
+        if not store.set_info_fields(name, {"exclusions": new}):
+            return {"status": "error", "message": "❌ Cartelle escluse non salvate: l'indice non si lascia scrivere."}
+        preview = self.exclusions_preview(name, old)
+        return {
+            "status": "saved", **preview,
+            "message": index_info.exclusions_saved_text(shown, preview),
+        }
+
+    def exclusions_preview(self, name: str, old_patterns: List[str] = None) -> Dict[str, Any]:
+        """
+        Che cosa farà il prossimo «Aggiorna» per via delle cartelle escluse e
+        dei nascosti: «out», i file dell'indice che sul disco ci sono ancora
+        ma ora sono esclusi o nascosti; «incoming», i file non vuoti che le
+        esclusioni di prima (`old_patterns`) tenevano fuori e ora entrano.
+        Legge i metadati dell'indice e l'elenco dei file: nessun embedding,
+        nessun file aperto. {"out": None, "incoming": None} se non si può contare.
+        """
+        from pathlib import Path
+        from .vault import is_excluded
+
+        unknown = {"out": None, "incoming": None}
+        store = self.vector_store
+        info = store.read_info(name)
+        adapter, _ = self._from_info(info)
+        folder = str(info.get("source") or "")
+        if adapter is None or not Path(folder).is_dir():
+            return unknown
+        try:
+            fresh = store._fresh(name)
+            if fresh is None or not incremental.has_file_data(fresh):
+                return unknown
+            indexed, _, _ = incremental.scan_index(fresh)
+            on_disk = adapter.file_stats()
+        except Exception as e:  # noqa: BLE001 - il conto è un'informazione in più
+            print(f"⚠️ File che usciranno e che entreranno non contati: {e}")
+            return unknown
+        root = Path(folder)
+        out = sum(1 for rel in indexed if rel not in on_disk and (root / rel).is_file())
+        incoming = 0
+        if old_patterns is not None:
+            incoming = sum(
+                1 for rel, (path, size, _) in on_disk.items()
+                if rel not in indexed and size > 0 and is_excluded(path, root, old_patterns)
+            )
+        return {"out": out, "incoming": incoming}
 
     def list_interrupted(self) -> List[Dict[str, Any]]:
         """Le indicizzazioni rimaste a metà che si possono riprendere."""

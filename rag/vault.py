@@ -58,18 +58,92 @@ def is_excluded(file_path, root, patterns) -> bool:
     return False
 
 
-def exclusion_patterns(folder_path: str, configured=None) -> list:
+def default_exclusions(folder_path: str, vault_type: str = None) -> list:
     """
-    v1.16.1 — Le esclusioni che valgono per una cartella: quelle del tipo di
-    vault riconosciuto (VAULT_TYPES) più quelle della configurazione.
-    Così valgono anche quando chi chiama non le passa («Percorso cartella»,
-    ricarica di una conversazione con KB).
+    v1.19.0 — Le esclusioni di serie di una cartella: quelle del tipo di vault
+    riconosciuto (VAULT_TYPES), più quelle del tipo scelto a mano nel
+    pannello, se è un altro. È quello che il campo «Cartelle escluse» propone
+    per una sorgente che non ha ancora un indice.
     """
     patterns = list(detect_vault_type(folder_path).get('exclude_patterns', []))
-    for pat in configured or []:
+    for pat in (VAULT_TYPES.get(vault_type) or {}).get('exclude_patterns', []):
         if pat not in patterns:
             patterns.append(pat)
     return patterns
+
+
+def exclusion_patterns(folder_path: str, configured=None) -> list:
+    """
+    Le esclusioni che valgono per una cartella.
+
+    v1.19.0 — se chi chiama dà un elenco (anche vuoto) vale QUELLO, così
+    com'è: è l'elenco scritto nel campo «Cartelle escluse», o quello
+    registrato con l'indice, e una voce di serie tolta a mano resta tolta.
+    Se non dà niente (None: una sorgente di wiki_sources.yaml, un adapter
+    costruito senza esclusioni) valgono quelle di serie del tipo di vault
+    riconosciuto, come dalla 1.16.1. Fino alla 1.18.1 quelle di serie si
+    aggiungevano sempre.
+    """
+    if configured is None:
+        return default_exclusions(folder_path)
+    patterns = []
+    for pat in configured:
+        if pat not in patterns:
+            patterns.append(pat)
+    return patterns
+
+
+# v1.19.0 — il campo «Cartelle escluse»: una cartella per riga
+_WILDCARDS = ("*", "?")
+
+
+def exclusions_text(patterns) -> str:
+    """L'elenco come si mostra nel campo: una voce per riga, così com'è registrata."""
+    return "\n".join(str(p) for p in patterns or [])
+
+
+def parse_exclusions(text: str):
+    """
+    v1.19.0 — Legge il campo «Cartelle escluse»: (elenco, errori).
+
+    Ogni riga è il nome di una cartella o un pezzo di percorso relativo alla
+    sorgente («_demo», «Excalidraw», «logseq/bak»), che is_excluded confronta
+    pezzo per pezzo. Si rifiutano, dicendo la riga: le righe vuote, i
+    percorsi assoluti, «..» (e «.»), i doppioni e i caratteri jolly, che non
+    ci sono. Un campo tutto vuoto vuol dire «nessuna cartella esclusa». Se
+    c'è anche un solo errore l'elenco non si usa.
+    """
+    lines = str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    while lines and not lines[-1].strip():
+        lines.pop()  # gli «a capo» in fondo non sono righe
+    patterns, errors = [], []
+    for number, raw in enumerate(lines, 1):
+        line = raw.strip()
+        where = f"riga {number}"
+        if not line:
+            errors.append(f"{where}: è vuota (toglila)")
+            continue
+        shown = f"{where}, «{line}»"
+        normal = line.replace("\\", "/")
+        if normal.startswith(("/", "~")) or (len(normal) > 1 and normal[1] == ":"):
+            errors.append(f"{shown}: è un percorso assoluto; scrivi il nome della cartella "
+                          f"o il percorso a partire dalla sorgente")
+            continue
+        parts = [p for p in normal.split("/") if p]
+        if any(p in ("..", ".") for p in parts):
+            errors.append(f"{shown}: «..» e «.» non si possono usare; scrivi il percorso "
+                          f"a partire dalla sorgente")
+            continue
+        if any(w in normal for w in _WILDCARDS):
+            errors.append(f"{shown}: i caratteri jolly (* e ?) non ci sono; scrivi il nome "
+                          f"della cartella per intero")
+            continue
+        pattern = "/".join(parts)
+        if pattern in patterns:
+            errors.append(f"{shown}: c'è già (doppione)")
+            continue
+        patterns.append(pattern)
+    return patterns, errors
 
 
 def is_hidden(file_path, root) -> bool:
@@ -117,7 +191,10 @@ def scan_vault_files(folder_path: str, vault_info: dict) -> list:
         folder_path,
         vault_info['include_ext'],
         recursive=True,
-        patterns=exclusion_patterns(folder_path, vault_info.get('exclude_patterns')),
+        patterns=exclusion_patterns(
+            folder_path,
+            default_exclusions(folder_path) + list(vault_info.get('exclude_patterns') or []),
+        ),
     )
 
 

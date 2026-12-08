@@ -600,6 +600,23 @@ def nothing_to_update_text(unchanged: int) -> str:
     return f"Niente da aggiornare: {_plural(unchanged, 'file invariato', 'file invariati')}"
 
 
+def exclusions_saved_text(shown: str, preview: Dict[str, Any]) -> str:
+    """
+    v1.19.0 — La riga dopo «Salva» del campo «Cartelle escluse»: quanti file
+    usciranno e quanti entreranno al prossimo «Aggiorna». Non è partito niente.
+    """
+    text = f"✅ Cartelle escluse di «{shown}» salvate. "
+    out, incoming = preview.get("out"), preview.get("incoming")
+    if out is None or incoming is None:
+        return text + "Valgono dal prossimo «🔄 Aggiorna»: non è partito niente."
+    if not out and not incoming:
+        return text + "Al prossimo «🔄 Aggiorna» non cambia nessun file. Non è partito niente."
+    return text + (
+        f"Al prossimo «🔄 Aggiorna» {_plural(out, 'file uscirà', 'file usciranno')} dall'indice e "
+        f"{_plural(incoming, 'entrerà', 'entreranno')}. Non è partito niente: premi «🔄 Aggiorna» quando vuoi."
+    )
+
+
 def rebuild_reasons(info: Dict[str, Any], wanted: Dict[str, Any]) -> List[str]:
     """
     Quando l'aggiornamento parziale non vale: che cosa è diverso fra i dati

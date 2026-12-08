@@ -10,6 +10,8 @@
 # 🆕 v1.12.0: container parameter per supporto st.expander
 # ============================================================================
 
+import hashlib
+import json
 from pathlib import Path
 from datetime import datetime
 import streamlit as st
@@ -42,7 +44,13 @@ from rag import (
 from config.constants import VAULT_SESSION_KEY, VAULT_LAST_SYNC_KEY, VAULT_FILE_COUNT_KEY
 from core.url_validator import is_blocked, classify_url
 from core.egress import classify_destination, outside_label  # v1.16.0 P2
-from rag.vault import detect_vault_type, scan_vault_files
+from rag.vault import (
+    detect_vault_type,
+    default_exclusions,
+    exclusions_text,
+    list_files,
+    parse_exclusions,
+)
 from rag.embeddings import (
     get_seconds_per_wiki_page,
     format_eta,
@@ -66,6 +74,17 @@ KB_INDEX_SYNCED_KEY = "kb_index_synced"
 KB_INDEX_PENDING_KEY = "kb_index_pending"
 KB_CLEANUP_PENDING_KEY = "kb_cleanup_pending"  # v1.18.1 — la conferma di «Libera spazio»
 KB_SOURCE_PRESELECT_KEY = "kb_source_preselect"
+# v1.19.0 — la riga lasciata da «Salva» del campo «Cartelle escluse»: resta
+# sotto l'indice finché non si preme «Aggiorna» (o «Rifai»)
+KB_EXCLUSIONS_NOTE_KEY = "kb_exclusions_note"
+EXCLUSIONS_LABEL = "Cartelle escluse"
+EXCLUSIONS_HELP = (
+    "Una cartella per riga: il nome («_demo», «Excalidraw») o un pezzo di percorso a "
+    "partire dalla sorgente («logseq/bak»). Un nome solo toglie tutte le cartelle che si "
+    "chiamano così, a qualunque livello. Niente percorsi assoluti, niente «..», niente "
+    "caratteri jolly. Le cartelle e i file che cominciano con il punto (.obsidian, "
+    ".trash, .claude) restano fuori sempre, senza scriverli qui."
+)
 NEW_SOURCE_LABEL = "➕ Indicizza una sorgente nuova"
 # v1.18.0 — quanto si aspetta che il lavoro interrotto da un clic finisca il
 # blocco in corso (un blocco da 32 chunk prende 3–8 secondi sulla CPU)
@@ -181,6 +200,94 @@ def _preselect_index(options: list, routing: dict) -> int:
 
 # Container di modulo — settato da render_knowledge_base_config()
 _container = None
+
+
+# ----------------------------------------------------------------------------
+# v1.19.0 — il campo «Cartelle escluse»
+# ----------------------------------------------------------------------------
+
+def _exclusions_key(prefix: str, source: str, patterns: list) -> str:
+    """
+    La chiave del campo: cambia con la sorgente e con l'elenco di partenza,
+    così quando si scrive un altro percorso, o si salvano le esclusioni
+    dell'indice, il campo riparte dall'elenco giusto e non da quello di prima.
+    """
+    raw = json.dumps([str(source), [str(p) for p in patterns]], ensure_ascii=False)
+    return f"kb_excl_{prefix}_{hashlib.sha1(raw.encode('utf-8')).hexdigest()[:10]}"
+
+
+def _exclusions_input(target, prefix: str, source: str, initial: list):
+    """
+    Il campo, una cartella per riga. Restituisce (elenco, errori): se ci sono
+    errori li mostra sotto il campo e l'elenco non va usato.
+    """
+    text = target.text_area(
+        EXCLUSIONS_LABEL,
+        value=exclusions_text(initial),
+        key=_exclusions_key(prefix, source, initial),
+        height=120,
+        help=EXCLUSIONS_HELP,
+    )
+    patterns, errors = parse_exclusions(text)
+    if errors:
+        target.error("❌ Cartelle escluse da correggere: " + "; ".join(errors) + ".")
+    return patterns, errors
+
+
+def _new_source_exclusions(prefix: str, folder_path: str, vault_type: str = None):
+    """
+    In «Indicizza una sorgente nuova», per cartelle e vault: il campo, già
+    riempito. Se la cartella ha già un indice, con le esclusioni registrate
+    con quell'indice (indicizzarla da qui non le riporta a quelle di serie);
+    se no, con quelle di serie del tipo di vault riconosciuto.
+    Restituisce (elenco da usare per contare, elenco valido o None).
+    """
+    kb_manager: KnowledgeBaseManager = st.session_state.get("kb_manager")
+    existing = kb_manager.find_folder_index(folder_path) if kb_manager else None
+    if existing is not None:
+        initial = kb_manager.exclusions_of(existing)
+        origin = f"Sono quelle registrate con l'indice di «{index_info.entry_name(existing)}»."
+    else:
+        initial = default_exclusions(folder_path, vault_type)
+        origin = "Sono quelle di serie per questo tipo di sorgente: puoi toglierne o aggiungerne."
+    patterns, errors = _exclusions_input(_container, f"new_{prefix}", folder_path, initial)
+    _container.caption(
+        f"{origin} Le cartelle e i file che cominciano con il punto restano fuori sempre."
+    )
+    return (initial, None) if errors else (patterns, patterns)
+
+
+def _render_index_exclusions(kb_manager, entry: dict):
+    """
+    Sotto le azioni dell'indice scelto, poco in vista: «Cartelle escluse»,
+    l'elenco registrato con l'indice, modificabile, con «Salva». Dopo il
+    salvataggio una riga dice quanti file usciranno e quanti entreranno al
+    prossimo «Aggiorna»; non parte niente da solo.
+    """
+    info = entry.get("info") or {}
+    if not index_info.is_recorded(info) or info.get("source_type", "local") != "local":
+        return
+    name = entry["name"]
+    note = st.session_state.get(KB_EXCLUSIONS_NOTE_KEY) or {}
+    if note.get("name") == name:
+        _container.info(note["text"])
+    registered = kb_manager.exclusions_of(entry)
+    with _container.expander(f"📂 {EXCLUSIONS_LABEL}", expanded=False):
+        patterns, errors = _exclusions_input(st, f"idx_{name}", str(info["source"]), registered)
+        st.caption(
+            "È l'elenco registrato con questo indice. Le cartelle e i file che cominciano "
+            "con il punto restano fuori sempre. Dopo «Salva» non parte niente: i file "
+            "escono ed entrano al prossimo «🔄 Aggiorna», senza rifare l'indice."
+        )
+        if st.button("💾 Salva", key=f"kb_excl_save_{name}", use_container_width=True):
+            if errors:
+                st.warning("Non ho salvato niente: prima correggi le righe segnate qui sopra.")
+                return
+            result = kb_manager.set_exclusions(name, patterns)
+            if result["status"] == "saved":
+                st.session_state[KB_EXCLUSIONS_NOTE_KEY] = {"name": name, "text": result["message"]}
+                st.rerun()
+            (st.error if result["status"] == "error" else st.info)(result["message"])
 
 
 def render_knowledge_base_config(connection_type: str, base_url: str = "", container=None):
@@ -339,6 +446,7 @@ def _render_index_menu(kb_manager, entries: list, active_entry):
     sync_vault_state(entry)
     _render_kb_stats(entry)
     _render_index_actions(kb_manager, entry)
+    _render_index_exclusions(kb_manager, entry)
     return entry
 
 
@@ -375,7 +483,11 @@ def _rebuild_config(entry: dict):
             # registrate: valgono quelle del tipo di vault riconosciuto
             "extensions": info.get("extensions") or vault_info["include_ext"],
             "recursive": bool(info.get("recursive", True)),
-            "exclude_patterns": info.get("exclusions") or vault_info["exclude_patterns"],
+            # v1.19.0 — l'elenco registrato vale così com'è, anche vuoto
+            "exclude_patterns": (
+                list(info["exclusions"]) if info.get("exclusions") is not None
+                else default_exclusions(source)
+            ),
         }, None
 
     sources_config = load_wiki_config() or {}
@@ -507,6 +619,8 @@ def _update(kb_manager, entry: dict, confirm_missing: bool = False):
     )
     status = result["status"]
     st.session_state.pop(KB_INDEX_PENDING_KEY, None)
+    if status in ("done", "nothing"):
+        st.session_state.pop(KB_EXCLUSIONS_NOTE_KEY, None)
     if status == "done":
         st.session_state[KB_INDEX_DONE_KEY] = result["message"]
         st.rerun()
@@ -867,13 +981,11 @@ def _render_local_folder_from_yaml(source: dict, adapter_config: dict):
     st.session_state["kb_folder_path"] = folder_path  # Per compatibilità
 
     # --- F3 Vault Support: riconoscimento automatico ---
-    if folder_path and Path(folder_path).exists():
+    found_slot, vault_info = None, None
+    if folder_path and Path(folder_path).is_dir():
         vault_info = detect_vault_type(folder_path)
         st.session_state[VAULT_SESSION_KEY] = vault_info
-        _container.info(
-            f"{vault_info['icon']} **{vault_info['label']} rilevato**  \n"
-            f"{len(scan_vault_files(folder_path, vault_info))} file compatibili trovati"
-        )
+        found_slot = _container.empty()  # il numero segue il campo «Cartelle escluse», più sotto
         auto_ext = vault_info['include_ext']
     else:
         auto_ext = [".md", ".txt", ".html"]
@@ -911,22 +1023,26 @@ def _render_local_folder_from_yaml(source: dict, adapter_config: dict):
     st.session_state[f"kb_recursive_{source_id}"] = recursive
     st.session_state["kb_recursive"] = recursive  # Per compatibilità
 
+    exclusions = _local_exclusions(f"yaml_{source_id}", folder_path, vault_info, found_slot)
+
     # Parametri Chunking
     _render_chunking_params(key_prefix=f"local_{source_id}", source_type="local", source=folder_path)
 
     # Pulsante indicizzazione
     if _container.button("🔄 Indicizza Documenti", use_container_width=True, type="primary"):
-        if folder_path and Path(folder_path).exists():
+        if folder_path and Path(folder_path).is_dir() and exclusions is None:
+            _container.error("❌ Prima correggi le cartelle escluse.")
+        elif folder_path and Path(folder_path).is_dir():
             final_config = {
                 "folder_path": folder_path,
                 "extensions": extensions,
-                "recursive": recursive
+                "recursive": recursive,
+                "exclude_patterns": exclusions,
             }
             st.session_state[VAULT_LAST_SYNC_KEY] = time.time()
-            st.session_state[VAULT_FILE_COUNT_KEY] = len(scan_vault_files(
-                folder_path,
-                st.session_state.get(VAULT_SESSION_KEY, {'include_ext': extensions, 'exclude_patterns': []})
-            ))
+            st.session_state[VAULT_FILE_COUNT_KEY] = len(
+                list_files(folder_path, extensions, recursive, exclusions)
+            )
             _sync_source("local", final_config)
         else:
             _container.error("❌ Percorso cartella non valido")
@@ -943,13 +1059,11 @@ def _render_local_folder_config():
     st.session_state["kb_folder_path"] = folder_path
 
     # --- F3 Vault Support: riconoscimento automatico ---
-    if folder_path and Path(folder_path).exists():
+    found_slot, vault_info = None, None
+    if folder_path and Path(folder_path).is_dir():
         vault_info = detect_vault_type(folder_path)
         st.session_state[VAULT_SESSION_KEY] = vault_info
-        _container.info(
-            f"{vault_info['icon']} **{vault_info['label']} rilevato**  \n"
-            f"{len(scan_vault_files(folder_path, vault_info))} file compatibili trovati"
-        )
+        found_slot = _container.empty()  # il numero segue il campo «Cartelle escluse», più sotto
         auto_ext = vault_info['include_ext']
     else:
         auto_ext = [".md", ".txt", ".html"]
@@ -980,25 +1094,47 @@ def _render_local_folder_config():
     )
     st.session_state["kb_recursive"] = recursive
 
+    exclusions = _local_exclusions("local", folder_path, vault_info, found_slot)
+
     # Parametri Chunking
     _render_chunking_params(key_prefix="local", source_type="local", source=folder_path)
 
     # Pulsante indicizzazione
     if _container.button("🔄 Indicizza Documenti", use_container_width=True, type="primary"):
-        if folder_path and Path(folder_path).exists():
+        if folder_path and Path(folder_path).is_dir() and exclusions is None:
+            _container.error("❌ Prima correggi le cartelle escluse.")
+        elif folder_path and Path(folder_path).is_dir():
             adapter_config = {
                 "folder_path": folder_path,
                 "extensions": extensions,
-                "recursive": recursive
+                "recursive": recursive,
+                "exclude_patterns": exclusions,
             }
             st.session_state[VAULT_LAST_SYNC_KEY] = time.time()
-            st.session_state[VAULT_FILE_COUNT_KEY] = len(scan_vault_files(
-                folder_path,
-                st.session_state.get(VAULT_SESSION_KEY, {'include_ext': extensions, 'exclude_patterns': []})
-            ))
+            st.session_state[VAULT_FILE_COUNT_KEY] = len(
+                list_files(folder_path, extensions, recursive, exclusions)
+            )
             _sync_source("local", adapter_config)
         else:
             _container.error("❌ Percorso cartella non valido")
+
+
+def _local_exclusions(prefix: str, folder_path: str, vault_info, found_slot):
+    """
+    v1.19.0 — Per «Percorso cartella»: il campo «Cartelle escluse» e, nel
+    riquadro più sopra, il numero dei file compatibili, che segue il campo.
+    Restituisce l'elenco valido, o None se il campo è da correggere (o la
+    cartella non c'è).
+    """
+    if found_slot is None:
+        return None
+    counted, exclusions = _new_source_exclusions(prefix, folder_path)
+    found = len(list_files(folder_path, vault_info['include_ext'], True, counted))
+    found_slot.info(
+        f"{vault_info['icon']} **{vault_info['label']} rilevato**  \n"
+        f"{found} file compatibili trovati"
+    )
+    return exclusions
 
 
 def _render_vault_config(vault_type: str):
@@ -1020,10 +1156,13 @@ def _render_vault_config(vault_type: str):
     st.session_state[session_key] = folder_path
     st.session_state["kb_folder_path"] = folder_path  # Per compatibilità
 
-    if folder_path and Path(folder_path).exists():
-        file_list = scan_vault_files(folder_path, vault_info)
+    exclusions, file_list = None, []
+    if folder_path and Path(folder_path).is_dir():
+        found_slot = _container.empty()  # il numero segue il campo «Cartelle escluse»
+        counted, exclusions = _new_source_exclusions(f"vault_{vault_type}", folder_path, vault_type)
+        file_list = list_files(folder_path, vault_info['include_ext'], True, counted)
         ext_str = ", ".join(vault_info['include_ext'])
-        _container.info(
+        found_slot.info(
             f"{vault_info['icon']} **{vault_info['label']} rilevato**  \n"
             f"{len(file_list)} file trovati ({ext_str})"
         )
@@ -1040,13 +1179,14 @@ def _render_vault_config(vault_type: str):
         use_container_width=True,
         type="primary"
     ):
-        if folder_path and Path(folder_path).exists():
-            file_list = scan_vault_files(folder_path, vault_info)
+        if folder_path and Path(folder_path).is_dir() and exclusions is None:
+            _container.error("❌ Prima correggi le cartelle escluse.")
+        elif folder_path and Path(folder_path).is_dir():
             adapter_config = {
                 "folder_path": folder_path,
                 "extensions": vault_info['include_ext'],
                 "recursive": True,
-                "exclude_patterns": vault_info['exclude_patterns']
+                "exclude_patterns": exclusions,
             }
             st.session_state[VAULT_SESSION_KEY]    = vault_info
             st.session_state[VAULT_LAST_SYNC_KEY]  = time.time()
@@ -1280,6 +1420,7 @@ def _sync_source(source_type: str, config: dict):
         )
         st.session_state.pop(KB_CONVERSATION_NOTICE_KEY, None)
         st.session_state.pop(KB_SOURCE_PRESELECT_KEY, None)
+        st.session_state.pop(KB_EXCLUSIONS_NOTE_KEY, None)
         # v1.17.0 — l'indice appena fatto è quello in uso: il menu e lo stato
         # del vault lo seguono al giro dopo
         st.rerun()

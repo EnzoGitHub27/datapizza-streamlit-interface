@@ -71,8 +71,14 @@ def test_vault_detected_even_without_patterns_in_config(obsidian):
 
 
 def test_extra_patterns_from_config(obsidian):
+    # v1.19.0 — un elenco dato è l'elenco che vale, così com'è (è quello del
+    # campo «Cartelle escluse»): «templates», di serie per Obsidian, qui non
+    # c'è e quindi entra. Le cartelle nascoste restano fuori comunque.
     adapter = LocalFolderAdapter({"folder_path": str(obsidian), "extensions": [".md"], "recursive": True,
                                   "exclude_patterns": ["progetti"]})
+    assert _rel_paths(adapter, obsidian) == ["nota.md", "templates/modello.md"]
+    adapter = LocalFolderAdapter({"folder_path": str(obsidian), "extensions": [".md"], "recursive": True,
+                                  "exclude_patterns": ["progetti", "templates"]})
     assert _rel_paths(adapter, obsidian) == ["nota.md"]
 
 

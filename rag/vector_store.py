@@ -634,6 +634,27 @@ class SimpleVectorStore:
             print(f"⚠️ Dati dell'indice non registrati: {e}")
             return False
 
+    def set_info_fields(self, name: str, fields: Dict[str, Any]) -> bool:
+        """
+        v1.19.0 — Cambia solo alcuni dati registrati con la raccolta `name`
+        (per esempio le cartelle escluse) e lascia tutto il resto com'è,
+        compreso il modello degli embedding con cui è stata fatta: un indice
+        «da rifare» resta «da rifare». Non tocca i chunk.
+        """
+        if not (self.use_chromadb and self.client):
+            return False
+        try:
+            fresh = self._fresh(name)
+            if fresh is None:
+                return False
+            metadata = {k: v for k, v in (fresh.metadata or {}).items() if v is not None}
+            metadata.update(index_info.to_metadata(fields))
+            fresh.modify(metadata=metadata)
+            return True
+        except Exception as e:
+            print(f"⚠️ Dati dell'indice non registrati: {e}")
+            return False
+
     def read_info(self, name: str) -> Dict[str, Any]:
         """I dati registrati con la raccolta `name`, riletti da ChromaDB."""
         fresh = self._fresh(name) if (self.use_chromadb and self.client) else None
