@@ -345,7 +345,8 @@ def test_la_sorgente_nuova_con_i_chunk_diversi_rifa_e_dice_perche(tmp_path):
     key = index_info.source_key("local", str(folder))
     note = index_info.new_source_note(entries, "local", key, 300, 50, plan=plan, estimate="circa 12 chunk, ~5 sec")
     assert "«Ferrolago_Copia» ha già un indice" in note
-    assert "verrà rifatto, perché è cambiato: la dimensione dei chunk (era 200, ora 300) (circa 12 chunk, ~5 sec)." in note
+    assert ("verrà rifatto, perché è cambiato: la dimensione dei chunk (era 200, ora 300). "
+            "Stima: circa 12 chunk, ~5 sec. Quello di adesso resta") in note
     assert "Quello di adesso resta finché il nuovo non è completo." in note
 
     manager, result = _refresh(folder, chunk_size=300)

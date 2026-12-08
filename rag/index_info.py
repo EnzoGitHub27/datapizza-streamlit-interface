@@ -519,7 +519,7 @@ def new_source_note(
     v1.19.1 — con `plan` (vedi new_source_plan) per cartelle e vault dice
     quale delle due cose farà il pulsante: «verrà aggiornato, solo i file
     cambiati», oppure «verrà rifatto, perché è cambiato: …», con la stima
-    (`estimate`, già scritta: «circa 392 chunk, ~1 min»).
+    (`estimate`, già scritta: «circa 392 chunk, ~1 min»), in una frase a parte.
     """
     if not key:
         return None
@@ -541,10 +541,10 @@ def new_source_note(
     tail = " Quello di adesso resta finché il nuovo non è completo."
     if plan.get("reasons") or plan.get("why"):
         why = ("perché è cambiato: " + "; ".join(plan["reasons"])) if plan.get("reasons") else f"perché {plan['why']}"
-        text = head + f"verrà rifatto, {why}"
+        text = head + f"verrà rifatto, {why}."
         if estimate:
-            text += f" ({estimate})"
-        return text + "." + tail
+            text += f" Stima: {estimate}."
+        return text + tail
     text = head + "verrà rifatto"
     params = format_params(info)
     new_params = f"{int(chunk_size)}/{int(chunk_overlap)}"
