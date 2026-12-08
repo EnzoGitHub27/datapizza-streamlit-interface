@@ -101,8 +101,11 @@ v1.0.0 ✅ (2026-01-01)          Base interface + Multi-provider
    ├─→ v1.18.0 ✅ (2026-12-06)  + 🔄 «Aggiorna»: solo i file cambiati, e la ripresa di un'indicizzazione interrotta
    ├─→ v1.18.1 ✅ (2026-12-07)  + 🧹 L'indice rifatto o cancellato non lascia la sua cartella sul disco; «Libera spazio» per quelle rimaste
    ├─→ v1.19.0 ✅ (2026-12-08)  + 📂 Le cartelle escluse dal pannello; i nascosti fuori dall'indice; la KB Chat non lascia cartelle
+   ├─→ v1.19.1 ✅ (2026-12-08)  + 🖼️ I PDF senza testo si vedono; la sorgente nuova, su una cartella che ha già un indice, lo aggiorna
    │
    ├─→ Ambiente ibrido, il seguito 📋  + strada C di Annona, prova dal vivo documentata, eventuale sblocco di RAG e upload con rizzo-pii
+   │
+   ├─→ Knowledge Base, il seguito 📋   + più indici insieme, «Aggiorna» per le wiki, Windows da provare, OCR per i PDF scansionati
    │
    └─→ v2.0.0 🎯                + Semantic Layer + Knowledge Graph
 
@@ -116,6 +119,17 @@ v1.0.0 ✅ (2026-01-01)          Base interface + Multi-provider
 ---
 
 ## ✅ Completate
+
+### v1.19.1 — I PDF senza testo, e la sorgente nuova che aggiorna ✅
+**Data:** 2026-12-08. Vale per cartelle e vault.
+
+- [x] **I PDF senza testo si vedono**: una scansione (solo immagini) non entra nell'indice, e ora l'app lo dice nell'esito e sotto le statistiche dell'indice, con i nomi; distingue i PDF non letti (rovinati o protetti). Niente OCR
+- [x] **Il pulsante della sorgente nuova aggiorna**: su una cartella che ha già un indice con gli stessi parametri e lo stesso modello fa un «Aggiorna»; altrimenti rifà, e la riga prima del pulsante dice perché
+- [x] Test: `test_kb_pdf_and_refresh`
+
+Documentazione: `CHANGELOG.md` (`[1.19.1]`, con i limiti), Capitoli 9 e 14 di `MANUALE_DeepAiUG.md`
+
+---
 
 ### v1.19.0 — Le cartelle escluse, dal pannello ✅
 **Data:** 2026-12-08. Vale per cartelle e vault.
@@ -495,6 +509,12 @@ Nessun altro file modificato.
 - [ ] Prova dal vivo documentata
 - [ ] Eventuale sblocco di RAG e upload verso il cloud con rizzo-pii, dopo averlo misurato sui documenti veri
 
+### Knowledge Base, il seguito 📋
+- [ ] **Interrogare più indici insieme**: oggi le risposte cercano in un indice solo, quello scelto nel menu «Indice in uso»
+- [ ] **«Aggiorna» per le wiki**: oggi l'aggiornamento dei soli file cambiati vale per cartelle e vault; l'indice di una wiki si rifà per intero
+- [ ] **Windows da provare**: l'indice della Knowledge Base (aggiornare, riprendere, liberare spazio) è provato su Linux
+- [ ] **Il riconoscimento del testo (OCR) per i PDF scansionati**: oggi l'app li segnala («N PDF senza testo, non indicizzati») e non li legge
+
 ### v2.0.0 - Preparazione Semantic Layer
 - [ ] Nella sezione «Docker & Deployment»: rizzo-pii e Annona come servizi del `docker-compose` (con la nota AGPL per l'immagine di rizzo-pii)
 - [ ] Metadati JSON-LD sui documenti
@@ -529,7 +549,7 @@ Nessun altro file modificato.
 
 ---
 
-## 🛠️ Architettura Attuale (v1.19.0)
+## 🛠️ Architettura Attuale (v1.19.1)
 
 ```
 datapizza-streamlit-interface/
@@ -626,11 +646,13 @@ datapizza-streamlit-interface/
 | Feature | Pacchetti |
 |---------|-----------|
 | Core | streamlit, datapizza-ai |
-| RAG | chromadb, beautifulsoup4, PyPDF2 |
+| RAG | chromadb, beautifulsoup4, pypdf |
+| Embedding per il RAG (dalla 1.15.0) | sentence-transformers |
 | MediaWiki | mwclient |
 | DokuWiki | dokuwiki |
 | Export PDF | reportlab |
 | File Upload | python-docx, Pillow |
+| Test (solo sviluppo, `requirements-dev.txt`) | pytest |
 | Semantic (futuro) | rdflib, pyshacl, networkx |
 
 ---

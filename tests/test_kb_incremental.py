@@ -1263,6 +1263,10 @@ def test_nel_pannello_se_piu_della_meta_e_sparita_chiede_conferma(monkeypatch, t
     assert at.session_state["kb_manager"].get_stats()["chunk_count"] == count
     _click(at, "❌ Annulla")
     assert at.session_state["kb_manager"].get_stats()["chunk_count"] == count
+    # (AppTest somma il giro interrotto da st.rerun e quello nuovo, e in un contenitore
+    # tiene quello che il giro interrotto aveva disegnato in più; il browser lo toglie.
+    # Un giro pulito dà la pagina com'è.)
+    at.run()
     assert "✅ Toglili e aggiorna" not in _buttons(at)
 
     _click_update(at)

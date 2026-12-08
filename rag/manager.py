@@ -1,5 +1,5 @@
 # rag/manager.py
-# DeepAiUG v1.19.0 - Knowledge Base Manager: un indice per sorgente, che si aggiorna
+# DeepAiUG v1.19.1 - Knowledge Base Manager: un indice per sorgente, che si aggiorna
 # ============================================================================
 
 import time
@@ -180,6 +180,8 @@ class KnowledgeBaseManager:
             "over_limit": over_limit,
             "token_limit": token_limit,
             "seconds": round(seconds, 1),
+            # v1.19.1 — i PDF senza testo o non letti (una cartella senza ChromaDB)
+            **self._pdf_fields(self._adapter_pdf_skipped()),
         }
         if provisional is not None:
             replaces = [previous["name"]] if previous and previous["name"] != name else []
@@ -322,6 +324,8 @@ class KnowledgeBaseManager:
             "token_limit": token_limit,
             "seconds": progress["seconds"],
             "seconds_chunks": progress["seconds_chunks"] or None,
+            # v1.19.1 — i PDF che non sono entrati: il numero e i nomi restano con l'indice
+            **self._pdf_fields(plan.pdf_skipped),
         }
         replaces = [previous["name"]] if previous and previous["name"] != name else []
         if not store.commit_index(provisional, name, info, replaces=replaces):
@@ -329,6 +333,18 @@ class KnowledgeBaseManager:
         if progress_callback:
             progress_callback("✅ Indicizzazione completata!", 1.0)
         return True
+
+    @staticmethod
+    def _pdf_fields(skipped: Dict[str, List[str]]) -> Dict[str, Any]:
+        """v1.19.1 — i campi dei PDF non indicizzati, senza quelli vuoti."""
+        return {k: v for k, v in index_info.pdf_fields(skipped).items() if v is not None}
+
+    def _adapter_pdf_skipped(self) -> Dict[str, List[str]]:
+        problems = getattr(self.adapter, "pdf_problems", None) or {}
+        return {
+            "no_text": [r for r, why in problems.items() if why == "no_text"],
+            "unreadable": [r for r, why in problems.items() if why == "unreadable"],
+        }
 
     def _token_limit(self) -> Optional[int]:
         try:
@@ -398,6 +414,8 @@ class KnowledgeBaseManager:
         Restituisce un dizionario con «status»:
           done      fatto: «summary» (il riepilogo), «counts», «computed», «seconds»
           nothing   niente da fare: «message»
+        (v1.19.1 — in questi due casi anche «pdf_notice»: l'avviso dei PDF
+        senza testo o non letti, o None)
           rebuild   l'aggiornamento parziale non vale: «reasons», e va rifatto
           missing   la cartella non si vede: non si toglie niente
           confirm   più della metà dei file risulta sparita: si chiede prima
@@ -418,10 +436,7 @@ class KnowledgeBaseManager:
                 f"ℹ️ «Aggiorna» vale per cartelle e vault. L'indice di «{shown}» si rifà per intero."
             )}
         if entry.get("stale"):
-            reason = (
-                f"il modello degli embedding (era {index_info._short_model(entry.get('embedding_model') or 'non registrato')}, "
-                f"ora {index_info._short_model(get_active_model_tag())})"
-            )
+            reason = index_info.model_reason(entry, get_active_model_tag())
             return {"status": "rebuild", "reasons": [reason], "message": (
                 f"⚠️ L'indice di «{shown}» non si può aggiornare: è cambiato {reason}. Va rifatto."
             )}
@@ -484,11 +499,26 @@ class KnowledgeBaseManager:
                 return old_format
 
             half_before = bool(info.get("updating"))
+            # v1.19.1 — i PDF senza testo o non letti: l'elenco di adesso
+            pdf_now = index_info.pdf_fields(plan.pdf_skipped)
+            pdf_notice = index_info.pdf_notice(pdf_now)
             if plan.nothing and not half_before:
+                pdf_changed = any(info.get(k) != pdf_now[k] for k in index_info.PDF_FIELDS)
+                if pdf_changed:
+                    # nessun file da scrivere, ma l'elenco dei PDF è cambiato (o
+                    # l'indice è di prima della 1.19.1 e non l'aveva): si
+                    # registra quello, e solo quello
+                    store.write_info(collection, {
+                        **{k: v for k, v in info.items() if k not in index_info.PDF_FIELDS},
+                        **self._pdf_fields(plan.pdf_skipped),
+                    })
                 return {
                     "status": "nothing", "counts": plan.counts,
                     "seconds": time.monotonic() - started,
                     "message": "✅ " + index_info.nothing_to_update_text(plan.unchanged),
+                    "pdf_notice": pdf_notice,
+                    # l'elenco registrato è appena cambiato: chi disegna lo rilegge
+                    "pdf_changed": pdf_changed,
                 }
             if plan.mostly_missing and not confirm_missing:
                 return {
@@ -528,7 +558,10 @@ class KnowledgeBaseManager:
 
             # I dati dell'indice: documenti, chunk, oltre il limite e data si
             # ricalcolano; i secondi solo sui chunk ricalcolati
-            new_info = {k: v for k, v in info.items() if k != "updating"}
+            new_info = {
+                k: v for k, v in info.items() if k != "updating" and k not in index_info.PDF_FIELDS
+            }
+            new_info.update(self._pdf_fields(plan.pdf_skipped))
             new_info["documents"] = plan.document_count
             new_info["chunks"] = collection.count()
             new_info["at"] = self.last_indexed = datetime.now().isoformat(timespec="microseconds")
@@ -558,7 +591,81 @@ class KnowledgeBaseManager:
                 "status": "done", "summary": summary, "counts": plan.counts,
                 "computed": outcome.computed, "reused": outcome.reused, "seconds": seconds,
                 "message": f"✅ Indice di «{shown}» aggiornato: {summary}",
+                "pdf_notice": pdf_notice,
             }
+
+    # ------------------------------------------------------------------
+    # v1.19.1 — il pulsante della sorgente nuova, su una cartella che ha già
+    # un indice, aggiorna invece di rifare
+    # ------------------------------------------------------------------
+
+    def new_source_plan(self, folder_path: str, wanted: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Che cosa farà il pulsante di «Indicizza una sorgente nuova» con questa
+        cartella e questi parametri (`wanted`: chunk_size, chunk_overlap,
+        extensions, recursive): vedi index_info.new_source_plan. In più
+        «entry», l'indice che c'è già (o None).
+        """
+        key = index_info.source_key("local", folder_path)
+        entry = self.find_index("local", key) if key else None
+        interrupted = False
+        if entry is not None:
+            final = index_info.collection_name("local", key)
+            interrupted = any(i.get("final") == final for i in self.list_interrupted())
+        plan = index_info.new_source_plan(entry, wanted, get_active_model_tag(), interrupted)
+        return {**plan, "entry": entry}
+
+    def refresh_source(
+        self,
+        adapter,
+        chunker: TextChunker,
+        progress_callback: Callable[[str, float], None] = None,
+        plan_callback: Callable[[Dict[str, int], int, float], None] = None,
+    ) -> Dict[str, Any]:
+        """
+        Il pulsante della sorgente nuova su una cartella che ha già un indice
+        fatto con gli stessi parametri e lo stesso modello: fa quello che fa
+        «Aggiorna» (solo i file nuovi, cambiati e tolti), e alla fine l'indice
+        è quello in uso. Se le cartelle escluse dell'adapter sono diverse da
+        quelle registrate si salvano prima, e ci pensa l'aggiornamento.
+
+        Restituisce il dizionario di update_index, con in più «name»; oppure
+        {"status": "full"} se non è il caso di aggiornare (nessun indice,
+        parametri o modello diversi, un indice senza i dati per file,
+        un'indicizzazione a metà): allora chi chiama indicizza per intero,
+        come fino alla 1.19.0.
+        """
+        store = self.vector_store
+        if not self._by_files(adapter):
+            return {"status": "full"}
+        fields = index_info.adapter_fields(adapter)
+        plan = self.new_source_plan(fields["source"], self._wanted(adapter, chunker))
+        entry = plan.get("entry")
+        if plan["mode"] != "update" or entry is None:
+            return {"status": "full", "reasons": plan.get("reasons") or []}
+        name = entry["name"]
+        shown = index_info.entry_name(entry)
+        if store.is_working(name):
+            return {"status": "busy", "name": name, "message": (
+                f"ℹ️ L'indice di «{shown}» lo sta già aggiornando un'altra scheda."
+            )}
+        wanted_exclusions = [str(p) for p in (fields.get("exclusions") or [])]
+        info = entry.get("info") or {}
+        if info.get("exclusions") is None or wanted_exclusions != self.exclusions_of(entry):
+            if not store.set_info_fields(name, {"exclusions": wanted_exclusions}):
+                return {"status": "error", "name": name, "message": (
+                    "❌ Cartelle escluse non salvate: l'indice non si lascia scrivere."
+                )}
+        result = self.update_index(
+            name, progress_callback=progress_callback, plan_callback=plan_callback,
+            adapter=adapter, chunker=chunker,
+        )
+        if result["status"] == "rebuild":
+            # l'indice non ha i dati per file: si rifà, come prima
+            return {"status": "full", "reasons": result.get("reasons") or []}
+        if result["status"] in ("done", "nothing", "confirm"):
+            self.use_index(name)
+        return {**result, "name": name}
 
     # ------------------------------------------------------------------
     # v1.19.0 — le cartelle escluse si cambiano dal pannello

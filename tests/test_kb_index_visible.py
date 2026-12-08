@@ -472,7 +472,9 @@ def test_nell_app_dopo_un_riavvio_il_banner_dice_che_cosa_c_e(monkeypatch, tmp_p
     assert not at.exception, at.exception
     side = _sidebar_text(at)
     assert "«Vault_Finto» ha già un indice" in side
-    assert "verrà rifatto con chunk 1200/200 (ora è 200/50)" in side
+    # v1.19.1 — la riga dice perché: i parametri non sono quelli dell'indice che c'è
+    assert "verrà rifatto, perché è cambiato: la dimensione dei chunk (era 200, ora 1200); " in side
+    assert "la sovrapposizione (era 50, ora 200)" in side and "verrà aggiornato" not in side
     # lo stato del vault ricostruito dai dati dell'indice, senza reindicizzare
     assert at.session_state["vault_file_count"] == 3
     assert at.session_state["vault_last_sync"] > 0
