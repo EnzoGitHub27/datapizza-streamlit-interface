@@ -101,6 +101,7 @@ v1.0.0 ✅ (2026-01-01)          Base interface + Multi-provider
    ├─→ v1.18.0 ✅ (2026-12-06)  + 🔄 «Aggiorna»: solo i file cambiati, e la ripresa di un'indicizzazione interrotta
    ├─→ v1.18.1 ✅ (2026-12-07)  + 🧹 L'indice rifatto o cancellato non lascia la sua cartella sul disco; «Libera spazio» per quelle rimaste
    ├─→ v1.19.0 ✅ (2026-12-08)  + 📂 Le cartelle escluse dal pannello; i nascosti fuori dall'indice; la KB Chat non lascia cartelle
+   ├─→ v1.19.1 ✅ (2026-12-08)  + 🖼️ I PDF senza testo si vedono; la sorgente nuova, su una cartella che ha già un indice, lo aggiorna
    │
    ├─→ Ambiente ibrido, il seguito 📋  + strada C di Annona, prova dal vivo documentata, eventuale sblocco di RAG e upload con rizzo-pii
    │
@@ -118,6 +119,17 @@ v1.0.0 ✅ (2026-01-01)          Base interface + Multi-provider
 ---
 
 ## ✅ Completate
+
+### v1.19.1 — I PDF senza testo, e la sorgente nuova che aggiorna ✅
+**Data:** 2026-12-08. Vale per cartelle e vault.
+
+- [x] **I PDF senza testo si vedono**: una scansione (solo immagini) non entra nell'indice, e ora l'app lo dice nell'esito e sotto le statistiche dell'indice, con i nomi; distingue i PDF non letti (rovinati o protetti). Niente OCR
+- [x] **Il pulsante della sorgente nuova aggiorna**: su una cartella che ha già un indice con gli stessi parametri e lo stesso modello fa un «Aggiorna»; altrimenti rifà, e la riga prima del pulsante dice perché
+- [x] Test: `test_kb_pdf_and_refresh`
+
+Documentazione: `CHANGELOG.md` (`[1.19.1]`, con i limiti), Capitoli 9 e 14 di `MANUALE_DeepAiUG.md`
+
+---
 
 ### v1.19.0 — Le cartelle escluse, dal pannello ✅
 **Data:** 2026-12-08. Vale per cartelle e vault.
@@ -537,7 +549,7 @@ Nessun altro file modificato.
 
 ---
 
-## 🛠️ Architettura Attuale (v1.19.0)
+## 🛠️ Architettura Attuale (v1.19.1)
 
 ```
 datapizza-streamlit-interface/

@@ -6,7 +6,7 @@
 > *"Non semplifica il pensare, ma lo allena."*
 > — Carmelo Quartarone, Innovation Senior Developer @ Cloudia Research
 
-[![Version](https://img.shields.io/badge/version-1.19.0-blue.svg)](https://github.com/EnzoGitHub27/datapizza-streamlit-interface/releases/tag/v1.19.0)
+[![Version](https://img.shields.io/badge/version-1.19.1-blue.svg)](https://github.com/EnzoGitHub27/datapizza-streamlit-interface/releases/tag/v1.19.1)
 [![Python](https://img.shields.io/badge/python-3.10+-green.svg)](https://python.org)
 [![Streamlit](https://img.shields.io/badge/streamlit-1.53-red.svg)](https://streamlit.io)
 [![License](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
@@ -64,6 +64,12 @@ Dalla 1.16.0 c'è un **ambiente ibrido**, **opzionale e spento per default**: pr
 - ♻️ **Architettura modulare** - Codice organizzato in packages
 
 ---
+
+### 🖼️ Novità v1.19.1 — I PDF senza testo si vedono, e la sorgente nuova aggiorna
+
+Un PDF scansionato (solo immagini) non entrava nell'indice e l'app non lo diceva: ora c'è l'avviso «N PDF senza testo, non indicizzati», con i nomi, nell'esito dell'indicizzazione e sotto le statistiche dell'indice. E il pulsante di «➕ Indicizza una sorgente nuova», su una cartella che ha già un indice fatto con gli stessi parametri, lo **aggiorna** (solo i file cambiati) invece di rifarlo; la riga prima del pulsante dice quale delle due cose succederà.
+
+Limiti: l'app non legge il testo dentro le immagini (niente OCR: va fatto prima, con un altro programma). Dettagli nel CHANGELOG `[1.19.1]` e nel manuale (Cap. 9.1, 14.2, 14.3, 14.4 e 14.5).
 
 ### 📂 Novità v1.19.0 — Le cartelle escluse, dal pannello
 
@@ -425,7 +431,7 @@ Sistema completo per proteggere i tuoi documenti sensibili:
 
 ---
 
-## 🏗️ Architettura v1.19.0
+## 🏗️ Architettura v1.19.1
 
 ```
 datapizza-streamlit-interface/
@@ -490,7 +496,7 @@ datapizza-streamlit-interface/
 │
 ├── tests/                    # 📁 Test suite (pytest, servizi simulati)
 │   ├── conftest.py, fakes_http.py
-│   └── test_*.py             # 36 file: KB Chat, persistenza, egress, rizzo-pii, Annona, chat…
+│   └── test_*.py             # 37 file: KB Chat, persistenza, egress, rizzo-pii, Annona, chat…
 │
 ├── docs/                     # 📁 Documentazione
 │   ├── SPEC_v1.16.0_hybrid.md     # SPEC dell'ambiente ibrido
