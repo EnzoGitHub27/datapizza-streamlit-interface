@@ -127,6 +127,8 @@ def _file_becomes_excluded(folder):
     # «archivio» è fra le cartelle escluse registrate con l'indice
     (folder / "archivio").mkdir()
     (folder / "nota_2.md").rename(folder / "archivio" / "nota_2.md")
+    # (spostato: al suo vecchio posto non c'è più, quindi non conta fra gli
+    # «esclusi o nascosti», che sono i file rimasti dov'erano)
     return {"removed": 1, "unchanged": 2}, set()
 
 
@@ -415,16 +417,18 @@ def test_con_parametri_diversi_aggiorna_non_parte_e_dice_che_cosa_e_cambiato(tmp
 
     [reason] = refused(adapter=adapter(extensions=[".md", ".txt"]))["reasons"]
     assert reason == "le estensioni (erano .md; ora .md, .txt)"
-    [reason] = refused(adapter=adapter(exclude_patterns=["bozze"]))["reasons"]
-    assert reason == "le cartelle escluse (erano nessuna; ora bozze)"
+    # v1.19.0 — le cartelle escluse non sono più un motivo per rifare
+    wanted = manager._wanted(adapter(exclude_patterns=["bozze"]), manager._from_info(info_before)[1])
+    assert wanted["exclusions"] == ["bozze"] and index_info.rebuild_reasons(info_before, wanted) == []
     [reason] = refused(adapter=adapter(recursive=False))["reasons"]
     assert reason == "le sottocartelle (prima comprese, ora escluse)"
 
-    # la cartella diventa un vault Obsidian: le esclusioni che valgono non
-    # sono più quelle registrate, anche senza toccare niente nel pannello
+    # v1.19.0 — la cartella diventa un vault Obsidian: fino alla 1.18.1 le
+    # esclusioni di serie del vault si aggiungevano da sole a quelle
+    # registrate, e l'indice risultava «da rifare». Ora vale l'elenco
+    # registrato con l'indice, così com'è: non è un motivo.
     (folder / ".obsidian").mkdir()
-    [reason] = refused()["reasons"]
-    assert reason.startswith("le cartelle escluse (erano nessuna; ora ") and ".obsidian" in reason
+    assert index_info.rebuild_reasons(info_before, manager._wanted(*manager._from_info(info_before))) == []
     shutil.rmtree(folder / ".obsidian")
 
     # il modello degli embedding
@@ -755,12 +759,8 @@ def test_se_i_parametri_non_sono_piu_quelli_non_si_riprende(tmp_path, monkeypatc
     [item] = manager.list_interrupted()
     count = item["chunk_count"]
 
-    # la cartella è diventata un vault Obsidian: le esclusioni non sono più quelle
-    (folder / ".obsidian").mkdir()
-    result = manager.resume_index(item["name"])
-    assert result["status"] == "refused"
-    assert "Non riprendo" in result["message"] and "le cartelle escluse" in result["message"]
-    shutil.rmtree(folder / ".obsidian")
+    # (v1.19.0 — la cartella diventata un vault Obsidian non è più un motivo:
+    # valgono le esclusioni registrate. Vedi tests/test_kb_exclusions.py.)
 
     # il modello degli embedding è cambiato
     with monkeypatch.context() as patch:

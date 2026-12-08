@@ -8,9 +8,9 @@ from pathlib import Path
 # VERSIONE
 # ============================================================================
 
-VERSION = "1.18.1"
+VERSION = "1.19.0"
 VERSION_STRING = f"v{VERSION}"
-VERSION_DESCRIPTION = "🧹 Un indice rifatto o cancellato non lascia più la sua cartella sul disco, e nel pannello della Knowledge Base «Libera spazio» toglie quelle rimaste dalle versioni di prima. Dalla 1.18.0: «🔄 Aggiorna» ricalcola solo i file cambiati, e un'indicizzazione interrotta riprende da dove era arrivata."
+VERSION_DESCRIPTION = "📂 Le cartelle escluse si vedono e si cambiano dal pannello della Knowledge Base, e cambiarle non fa rifare l'indice: basta «🔄 Aggiorna». Le cartelle e i file che cominciano con il punto non si indicizzano più: se un tuo indice ne aveva, il primo «Aggiorna» li toglie e lo dice."
 
 # ============================================================================
 # PATHS

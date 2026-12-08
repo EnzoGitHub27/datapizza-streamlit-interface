@@ -97,12 +97,14 @@ v1.0.0 ✅ (2026-01-01)          Base interface + Multi-provider
    ├─→ v1.16.1 ✅ (2026-11-08)  + 🔧 Correzioni di sicurezza e dati (sette difetti trovati rileggendo il manuale contro il codice)
    ├─→ v1.16.2 ✅ (2026-11-10)  + 🧠 Ragionamento del modello: interruttore Spento/Basso/Medio/Alto (Ollama e Remote host)
    ├─→ v1.16.3 ✅ (2026-12-06)  + 👁️ L'indice della Knowledge Base che si vede, e che non si rifà senza motivo
-   ├─→ v1.16.x 📋               + strada C di Annona, prova dal vivo documentata, eventuale sblocco di RAG e upload con rizzo-pii
    ├─→ v1.17.0 ✅ (2026-12-06)  + 🗂️ Più indici insieme: un indice per sorgente e il menu «Indice in uso»
    ├─→ v1.18.0 ✅ (2026-12-06)  + 🔄 «Aggiorna»: solo i file cambiati, e la ripresa di un'indicizzazione interrotta
    ├─→ v1.18.1 ✅ (2026-12-07)  + 🧹 L'indice rifatto o cancellato non lascia la sua cartella sul disco; «Libera spazio» per quelle rimaste
+   ├─→ v1.19.0 ✅ (2026-12-08)  + 📂 Le cartelle escluse dal pannello; i nascosti fuori dall'indice; la KB Chat non lascia cartelle
    │
-   └─→ v2.0.0 🎯 (Q2-Q3 2026)   + Semantic Layer + Knowledge Graph
+   ├─→ Ambiente ibrido, il seguito 📋  + strada C di Annona, prova dal vivo documentata, eventuale sblocco di RAG e upload con rizzo-pii
+   │
+   └─→ v2.0.0 🎯                + Semantic Layer + Knowledge Graph
 
 ✅ = Completata
 🚧 = In sviluppo
@@ -115,6 +117,19 @@ v1.0.0 ✅ (2026-01-01)          Base interface + Multi-provider
 
 ## ✅ Completate
 
+### v1.19.0 — Le cartelle escluse, dal pannello ✅
+**Data:** 2026-12-08. Vale per cartelle e vault.
+
+- [x] **I nascosti non si indicizzano**: un file non entra se il suo nome, o quello di una cartella del suo percorso dentro la sorgente, comincia con il punto (`.claude/`, `.obsidian/`, `.nascosto.md`). Non si può spegnere
+- [x] **«Cartelle escluse» nel pannello**: l'elenco registrato con l'indice si vede e si cambia, una cartella per riga, con «Salva»; lo stesso campo in «Indicizza una sorgente nuova», già riempito
+- [x] **Cambiare le esclusioni non fa rifare l'indice**: basta «🔄 Aggiorna», che toglie i file usciti e aggiunge quelli entrati, senza ricalcolare gli altri
+- [x] **La KB Chat non lascia più cartelle sul disco** quando cambia il modello degli embedding, e «🧹 Libera spazio» guarda anche le sue
+- [x] Test: `test_kb_exclusions`, `test_kb_chat_folders`
+
+Documentazione: `CHANGELOG.md` (`[1.19.0]`, con i limiti), Capitoli 9 e 14 di `MANUALE_DeepAiUG.md`
+
+---
+
 ### v1.16.3 → v1.18.1 — L'indice della Knowledge Base ✅
 **Data:** 2026-12-06, tre versioni nello stesso giorno, e la 1.18.1 il giorno dopo. Vale per cartelle e vault; le wiki restano su «Rifai».
 
@@ -125,6 +140,20 @@ v1.0.0 ✅ (2026-01-01)          Base interface + Multi-provider
 - [x] Test: `test_kb_index_visible` (21), `test_kb_more_indexes` (31), `test_kb_incremental` (47), `test_kb_old_folders` (13)
 
 Documentazione: `CHANGELOG.md` (`[1.16.3]`, `[1.17.0]`, `[1.18.0]`, `[1.18.1]`, con i limiti), Capitoli 9 e 14 di `MANUALE_DeepAiUG.md` (i limiti al 14.5)
+
+---
+
+### v1.16.2 — Il ragionamento del modello ✅
+**Data:** 2026-11-10
+
+- [x] L'interruttore «🧠 Ragionamento del modello» (Spento, Basso, Medio, Alto) nei parametri della sidebar, per Local (Ollama) e Remote host; una risposta vuota non lascia più la chat muta («🧠 Senza risposta»)
+
+---
+
+### v1.16.1 — Correzioni di sicurezza e dati ✅
+**Data:** 2026-11-08. Niente funzioni nuove.
+
+- [x] Sette difetti trovati rileggendo il manuale contro il codice: fra questi, la configurazione ibrida illeggibile che ora blocca ogni invio fuori casa, le esclusioni dei vault che valgono anche nell'indicizzazione, un modello degli embedding che non si carica e non svuota più le KB
 
 ---
 
@@ -140,6 +169,20 @@ Documentazione: `CHANGELOG.md` (`[1.16.3]`, `[1.17.0]`, `[1.18.0]`, `[1.18.1]`, 
 - [x] La riga che spiega i segnaposto al modello (dalla prova dal vivo)
 
 Documentazione: `docs/SPEC_v1.16.0_hybrid.md`, Capitolo 21 di `MANUALE_DeepAiUG.md`
+
+---
+
+### v1.15.4 — Correzioni dall'audit pre-1.16.0 ✅
+**Data:** 2026-11-06. Solo correzioni.
+
+- [x] Il codice copiato dalla chat senza «[object Object]», «🗑️ Elimina» che toglie la chat anche dalla KB Chat, il modello in testata che è quello che ha risposto, l'indicizzazione che non va più in errore sulle GPU che torch non supporta; aggiunti `LICENSE` e `requirements-dev.txt`
+
+---
+
+### v1.15.3 — Vision local-only ✅
+**Data:** 2026-08-04
+
+- [x] Le immagini allegate in chat arrivano davvero ai modelli vision, solo su Local (Ollama) e Remote host; non si salvano in conversazioni, KB o vault (`docs/adr/ADR-0001-vision-mediablock-local-only.md`)
 
 ---
 
@@ -201,8 +244,7 @@ UX fix per rendere l'esperienza streaming più familiare. Nessuna modifica alla 
 - Cursore lampeggiante `▌` durante lo streaming
 - Loop manuale con `st.empty()` al posto di `st.write_stream()`
 
-> **v1.x entra in maintenance mode.** Questo è l'ultimo rilascio del ciclo v1.x.
-> Il prossimo sviluppo attivo sarà v2.0.0 — Semantic Layer + Knowledge Graph.
+> **Nota (aggiornata l'08/12/2026).** Qui c'era scritto che la v1.x entrava in manutenzione e che il prossimo sviluppo sarebbe stato la v2.0.0. Non è andata così: dopo la 1.14.x sono uscite le versioni dalla 1.15.0 alla 1.19.0 (embedding multilingua, audit di sicurezza, ambiente ibrido, l'indice della Knowledge Base). La v1.x è la linea su cui si lavora; la v2.0.0 (Semantic Layer + Knowledge Graph) resta un obiettivo, senza una data.
 
 ### v1.14.0 — Chat Salvate come Knowledge Base Epistemica ✅
 **Data:** 2026-03-16
@@ -448,7 +490,7 @@ Nessun altro file modificato.
 
 ## 📋 Pianificate
 
-### v1.16.x — dopo la 1.16.0 📋
+### Ambiente ibrido, il seguito 📋
 - [ ] Strada C di Annona (endpoint `place`), se Akaion la offre
 - [ ] Prova dal vivo documentata
 - [ ] Eventuale sblocco di RAG e upload verso il cloud con rizzo-pii, dopo averlo misurato sui documenti veri
@@ -487,59 +529,77 @@ Nessun altro file modificato.
 
 ---
 
-## 🛠️ Architettura Attuale (v1.14.0)
+## 🛠️ Architettura Attuale (v1.19.0)
 
 ```
 datapizza-streamlit-interface/
 ├── app.py                    # Entry point
-├── .streamlit/config.toml    # Tema Streamlit nativo (NEW v1.11.1)
+├── .streamlit/config.toml    # Tema Streamlit nativo (v1.11.1)
 ├── wiki_sources.yaml         # Config sorgenti
 ├── remote_servers.yaml       # Config server remoti
-├── cloud_models.yaml         # Config modelli cloud (NEW v1.9.1)
-├── security_settings.yaml    # Impostazioni sicurezza
+├── cloud_models.yaml         # Config modelli cloud (v1.9.1)
+├── security_settings.yaml    # Impostazioni sicurezza + sezione hybrid: (v1.16.0)
 ├── branding.yaml             # Personalizzazione UI + Matrix rain (v1.11.0/v1.11.1)
+├── requirements.txt          # Dipendenze (requirements-dev.txt: pytest)
 │
 ├── config/                   # Configurazione
-│   ├── constants.py          # VERSION, PATHS, WIKI_TYPES, SOCRATIC_MODES
+│   ├── constants.py          # VERSION, PATHS, WIKI_TYPES, VAULT_TYPES, SOCRATIC_MODES
 │   ├── settings.py           # Loaders, API keys
-│   └── branding.py           # load_branding() + 8 costanti (v1.11.0/v1.11.1)
+│   ├── branding.py           # load_branding() (v1.11.0/v1.11.1)
+│   └── hybrid_settings.py    # La sezione hybrid: di security_settings.yaml (v1.16.0)
 │
 ├── core/                     # Logica core
-│   ├── llm_client.py         # Factory LLM
+│   ├── llm_client.py         # Factory LLM (+ immagini per i modelli vision, v1.15.3)
 │   ├── conversation.py       # Messaggi
-│   ├── persistence.py        # Salvataggio (+ socratic_history + kb_metadata v1.14.0)
-│   ├── kb_chat_indexer.py    # ⭐ NEW v1.14.0: indicizzazione chat-KB ChromaDB
-│   └── file_processors.py    # File upload extraction
+│   ├── persistence.py        # Salvataggio (+ socratic_history, kb_metadata)
+│   ├── file_processors.py    # File upload extraction
+│   ├── kb_chat_indexer.py    # KB Chat: le chat salvate in ChromaDB (v1.14.0)
+│   ├── url_validator.py      # Dove risolve un URL: blocco SSRF (v1.15.2)
+│   ├── egress.py             # La destinazione reale: in casa o fuori casa (v1.16.0)
+│   ├── pii_client.py         # Client di rizzo-pii (v1.16.0)
+│   ├── pii_guard.py          # Il guard: verso fuori casa solo segnaposto (v1.16.0)
+│   ├── pii_memory.py         # I valori già tolti nella sessione (v1.16.0)
+│   ├── annona_client.py      # Client di Annona (v1.16.0)
+│   └── annona_bridge.py      # Annona nell'app: letture e gateway sperimentale (v1.16.0)
 │
 ├── rag/                      # Sistema RAG
 │   ├── models.py             # Document, Chunk
 │   ├── chunker.py            # TextChunker
-│   ├── vector_store.py       # ChromaDB
+│   ├── embeddings.py         # Embedding multilingua e5-small (v1.15.0)
+│   ├── vector_store.py       # ChromaDB: un indice per sorgente (v1.17.0)
+│   ├── index_info.py         # I dati registrati con ogni indice, e i testi (v1.16.3)
+│   ├── incremental.py        # «Aggiorna»: solo i file cambiati, e la ripresa (v1.18.0)
+│   ├── chroma_folders.py     # Le cartelle degli indici tolti: la regola per cancellarle (v1.19.0)
 │   ├── manager.py            # Orchestrazione
-│   ├── vault.py              # ⭐ F3: detect, scan, parse canvas, update (v1.13.0)
+│   ├── vault.py              # Tipo di vault, elenco dei file, nascosti ed esclusioni (v1.13.0 → v1.19.0)
 │   └── adapters/
-│       ├── local_folder.py   # File locali
+│       ├── base.py           # WikiAdapter
+│       ├── local_folder.py   # Cartelle e vault
 │       ├── mediawiki.py      # MediaWiki
 │       └── dokuwiki.py       # DokuWiki
 │
 ├── knowledge_base/           # Dati KB (generato a runtime)
-│   ├── vectorstore/          # ChromaDB wiki/vault
-│   ├── chat_kb_vectorstore/  # ⭐ NEW v1.14.0: ChromaDB chat-KB
-│   └── chat_kb_meta.json     # ⭐ NEW v1.14.0: timestamp ultima indicizzazione
+│   ├── vectorstore/          # ChromaDB: gli indici di vault, cartelle e wiki
+│   ├── active_index.json     # L'indice in uso (v1.17.0)
+│   ├── chat_kb_vectorstore/  # ChromaDB della KB Chat (v1.14.0)
+│   └── chat_kb_meta.json     # Data dell'ultima indicizzazione della KB Chat
 │
 ├── export/                   # Export
 │   └── exporters.py          # MD, JSON, TXT, PDF, ZIP
 │
-├── tests/                    # Test suite
-│   └── test_kb_chat_indexer.py  # ⭐ NEW v1.14.0: 23 test
+├── installer/                # Installer, updater e check (Windows, macOS, Linux)
 │
-├── docs/                     # Documentazione
-│   └── manuale_utente_kb_chat.md  # ⭐ NEW v1.14.0: guida utente KB Chat
+├── tests/                    # Test suite (pytest)
+│   ├── conftest.py           # CPU, cartelle temporanee, protezione sui file aperti
+│   └── test_*.py             # 36 file
+│
+├── docs/                     # Documentazione (spec, ADR, audit, guide della KB Chat)
 │
 └── ui/                       # Interfaccia
-    ├── styles.py
-    ├── style.py              # Matrix Theme CSS + rain (NEW v1.11.1)
+    ├── styles.py             # CSS delle bolle, indicatore di scrittura
+    ├── style.py              # Matrix Theme CSS + rain (v1.11.1)
     ├── chat.py               # Integrato con socratic
+    ├── conversation_reset.py # L'azzeramento della conversazione, in un posto solo (v1.16.1)
     ├── file_upload.py
     ├── privacy_warning.py
     ├── socratic/             # 🧠 5 bottoni + history + session map
@@ -548,14 +608,15 @@ datapizza-streamlit-interface/
     │   ├── buttons.py        # 5 bottoni + registrazione esplorazioni
     │   ├── history.py        # SocraticExploration + SocraticHistory
     │   ├── history_widget.py # Widget sidebar storico esplorazioni
-    │   └── session_map.py    # ⭐ SessionMap + SessionMapAnalyzer (F2)
+    │   └── session_map.py    # SessionMap + SessionMapAnalyzer (F2)
     └── sidebar/
-        ├── llm_config.py
-        ├── knowledge_base.py
+        ├── llm_config.py     # Provider, modello, parametri, ragionamento (v1.16.2)
+        ├── knowledge_base.py # Il pannello della Knowledge Base: indici, «Aggiorna», «Cartelle escluse»
         ├── conversations.py  # + load socratic history
         ├── export_ui.py
-        ├── session_map_widget.py  # ⭐ Widget mappa sessione (F2)
-        └── kb_panel.py            # ⭐ NEW v1.14.0: pannello gestione KB Chat
+        ├── session_map_widget.py  # Widget mappa sessione (F2)
+        ├── kb_panel.py            # Pannello di gestione della KB Chat (v1.14.0)
+        └── annona_panel.py        # Le letture di Annona (v1.16.0)
 ```
 
 ---
@@ -585,5 +646,5 @@ Vedi [CONTRIBUTING.md](CONTRIBUTING.md) per dettagli.
 
 ---
 
-*Ultimo aggiornamento: 2026-12-07*
+*Ultimo aggiornamento: 2026-12-08*
 *DeepAiUG Streamlit Interface © 2026*
