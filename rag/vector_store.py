@@ -3,10 +3,7 @@
 # ============================================================================
 
 import json
-import shutil
-import sqlite3
 import time
-import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Callable
@@ -19,7 +16,7 @@ from .embeddings import (
     embedding_unavailable,
     format_remaining,
 )
-from . import index_info
+from . import index_info, chroma_folders
 from config import KNOWLEDGE_BASE_DIR, DEFAULT_TOP_K_RESULTS
 
 # v1.16.3 — gli embedding si calcolano a blocchi piccoli, così la barra avanza
@@ -196,62 +193,29 @@ class SimpleVectorStore:
     # ------------------------------------------------------------------
     # v1.18.1 — le cartelle degli indici tolti
     #
-    # ChromaDB 1.4.1 tiene l'indice di ogni raccolta in una cartella dentro
-    # quella del vectorstore, con il nome (un UUID) del suo segmento
-    # «vector» (tabella segments di chroma.sqlite3). Quando una raccolta
-    # viene tolta la cancella dal database ma lascia la cartella sul disco.
-    # Qui si cancella solo una cartella che: sta direttamente dentro la
-    # cartella del vectorstore, ha un nome a UUID, non è un collegamento, e
-    # non è il segmento di nessuna raccolta che c'è nel database. Se il
-    # database non si legge non si cancella niente.
+    # ChromaDB 1.4.1 lascia sul disco la cartella dell'indice di una raccolta
+    # tolta. La regola con cui la si cancella (figlia diretta del
+    # vectorstore, nome a UUID, non un collegamento, non un segmento vivo
+    # nel database riletto in quel momento; se il database non si legge non
+    # si cancella niente) dalla 1.19.0 sta in rag/chroma_folders.py, perché
+    # la usa anche la KB Chat. Qui restano i passaggi per questo vectorstore.
     # ------------------------------------------------------------------
 
     def _db_query(self, sql: str, args=()) -> Optional[List[tuple]]:
         """Una lettura (sola lettura) da chroma.sqlite3; None se non si riesce."""
-        db = Path(self.persist_path) / "chroma.sqlite3"
-        if not db.is_file():
-            return None
-        try:
-            con = sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True, timeout=5)
-            try:
-                return con.execute(sql, args).fetchall()
-            finally:
-                con.close()
-        except (sqlite3.Error, OSError, ValueError) as e:
-            print(f"⚠️ Database degli indici non leggibile: {e}")
-            return None
+        return chroma_folders.db_query(self.persist_path, sql, args)
 
     def _segment_ids(self, name: str) -> List[str]:
         """I segmenti della raccolta `name`: fra questi c'è il nome della cartella del suo indice."""
-        rows = self._db_query(
-            "SELECT s.id FROM segments s JOIN collections c ON s.collection = c.id WHERE c.name = ?",
-            (name,),
-        )
-        return [str(r[0]) for r in rows or []]
+        return chroma_folders.segment_ids(self.persist_path, name, self._db_query)
 
     def _live_segment_ids(self) -> Optional[set]:
         """I segmenti di tutte le raccolte che ci sono (anche le provvisorie); None se non si sa."""
-        rows = self._db_query("SELECT id FROM segments")
-        return None if rows is None else {str(r[0]).lower() for r in rows}
+        return chroma_folders.live_segment_ids(self.persist_path, self._db_query)
 
     def _is_removable(self, folder: Path, live: Optional[set]) -> bool:
         """La regola: solo una cartella a UUID, figlia diretta, che nessuna raccolta usa."""
-        if live is None:
-            return False
-        try:
-            # il nome esatto che scrive ChromaDB: minuscolo, con i trattini
-            if str(uuid.UUID(folder.name)) != folder.name:
-                return False
-        except ValueError:
-            return False
-        try:
-            if folder.is_symlink() or not folder.is_dir():
-                return False
-            if folder.parent.resolve() != Path(self.persist_path).resolve():
-                return False
-        except OSError:
-            return False
-        return folder.name not in live
+        return chroma_folders.is_removable(self.persist_path, folder, live)
 
     def _remove_folders(self, names) -> List[str]:
         """
@@ -260,35 +224,9 @@ class SimpleVectorStore:
         file ancora aperto non si cancella) l'app va avanti: lo scrive, e la
         cartella resta per «Libera spazio». Torna i nomi di quelle tolte.
         """
-        removed = []
         if not names:
-            return removed
-        live = self._live_segment_ids()
-        for name in names:
-            folder = Path(self.persist_path) / str(name)
-            if not self._is_removable(folder, live):
-                continue
-            try:
-                shutil.rmtree(folder)
-                removed.append(folder.name)
-            except OSError as e:
-                print(f"⚠️ Cartella dell'indice tolto non cancellata (resta per «Libera spazio»): "
-                      f"{folder.name}: {e}")
-        return removed
-
-    @staticmethod
-    def _folder_bytes(folder: Path) -> int:
-        total = 0
-        try:
-            for item in folder.rglob("*"):
-                try:
-                    if item.is_file() and not item.is_symlink():
-                        total += item.stat().st_size
-                except OSError:
-                    pass
-        except OSError:
-            pass
-        return total
+            return []
+        return chroma_folders.remove_folders(self.persist_path, names, self._live_segment_ids())
 
     def orphan_folders(self) -> Dict[str, Any]:
         """
@@ -296,22 +234,9 @@ class SimpleVectorStore:
         dalle versioni di prima, o da una cancellazione non riuscita):
         {"count", "bytes", "names"}. Solo lettura.
         """
-        empty = {"count": 0, "bytes": 0, "names": []}
         if self.embedding_error or not (self.use_chromadb and self.client):
-            return empty
-        live = self._live_segment_ids()
-        if live is None:
-            return empty
-        try:
-            folders = sorted(Path(self.persist_path).iterdir())
-        except OSError:
-            return empty
-        found = [f for f in folders if self._is_removable(f, live)]
-        return {
-            "count": len(found),
-            "bytes": sum(self._folder_bytes(f) for f in found),
-            "names": [f.name for f in found],
-        }
+            return chroma_folders.empty_orphans()
+        return chroma_folders.find_orphans(self.persist_path, self._live_segment_ids())
 
     def cleanup_blocked(self) -> Optional[str]:
         """
@@ -334,19 +259,8 @@ class SimpleVectorStore:
         result = {"count": 0, "bytes": 0, "failed": 0, "blocked": self.cleanup_blocked()}
         if result["blocked"]:
             return result
-        for name in self.orphan_folders()["names"]:
-            folder = Path(self.persist_path) / name
-            # si riguarda il database a ogni cartella: una raccolta può nascere intanto
-            if not self._is_removable(folder, self._live_segment_ids()):
-                continue
-            size = self._folder_bytes(folder)
-            try:
-                shutil.rmtree(folder)
-                result["count"] += 1
-                result["bytes"] += size
-            except OSError as e:
-                result["failed"] += 1
-                print(f"⚠️ Cartella di un indice vecchio non cancellata: {name}: {e}")
+        # si riguarda il database a ogni cartella: una raccolta può nascere intanto
+        result.update(chroma_folders.remove_orphans(self.persist_path, self._live_segment_ids))
         return result
 
     def _cleanup_provisional(self):

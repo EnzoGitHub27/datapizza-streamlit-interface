@@ -58,7 +58,8 @@ from rag.embeddings import (
     get_active_model_tag,
     get_default_seconds_per_chunk,
 )
-from rag import index_info
+from rag import index_info, chroma_folders
+from core.kb_chat_indexer import chat_kb_orphan_folders, remove_chat_kb_orphan_folders
 import time
 
 # v1.16.3 — chiavi di sessione: l'avviso lasciato dall'apertura di una
@@ -651,8 +652,11 @@ def _render_old_folders(kb_manager):
     sua cartella sul disco. Se ce ne sono, una riga lo dice («N cartelle di
     indici vecchi, X MB») con «🧹 Libera spazio» e una conferma. Mai da sola;
     se non c'è niente da togliere la riga non compare.
+
+    v1.19.0 — conta e pulisce anche le cartelle lasciate dalla KB Chat
+    (knowledge_base/chat_kb_vectorstore): una riga sola e una conferma sola.
     """
-    orphans = kb_manager.orphan_folders()
+    orphans = chroma_folders.merge_results(kb_manager.orphan_folders(), chat_kb_orphan_folders())
     if not orphans.get("count"):
         st.session_state.pop(KB_CLEANUP_PENDING_KEY, None)
         return
@@ -666,7 +670,8 @@ def _render_old_folders(kb_manager):
     if _container.button(
         "🧹 Libera spazio", key="kb_cleanup", use_container_width=True,
         help="Cancella dal disco le cartelle degli indici rifatti o cancellati con le versioni "
-             "di prima. Gli indici che ci sono restano come sono; prima chiede conferma.",
+             "di prima, comprese quelle lasciate dalla KB Chat quando è cambiato il modello "
+             "degli embedding. Gli indici che ci sono restano come sono; prima chiede conferma.",
     ):
         st.session_state[KB_CLEANUP_PENDING_KEY] = True
     if not st.session_state.get(KB_CLEANUP_PENDING_KEY):
@@ -677,7 +682,11 @@ def _render_old_folders(kb_manager):
     )
     if _container.button("✅ Libera spazio", key="kb_cleanup_yes", use_container_width=True):
         st.session_state.pop(KB_CLEANUP_PENDING_KEY, None)
-        st.session_state[KB_INDEX_DONE_KEY] = index_info.cleaned_text(kb_manager.remove_orphan_folders())
+        result = kb_manager.remove_orphan_folders()
+        if not result.get("blocked"):
+            # v1.19.0 — anche la KB Chat, nello stesso gesto
+            result = {**chroma_folders.merge_results(result, remove_chat_kb_orphan_folders()), "blocked": None}
+        st.session_state[KB_INDEX_DONE_KEY] = index_info.cleaned_text(result)
         st.rerun()
     if _container.button("❌ Annulla", key="kb_cleanup_no", use_container_width=True):
         st.session_state.pop(KB_CLEANUP_PENDING_KEY, None)
