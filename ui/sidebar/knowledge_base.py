@@ -226,7 +226,7 @@ def _exclusions_input(target, prefix: str, source: str, initial: list):
         EXCLUSIONS_LABEL,
         value=exclusions_text(initial),
         key=_exclusions_key(prefix, source, initial),
-        height=120,
+        height=150,
         help=EXCLUSIONS_HELP,
     )
     patterns, errors = parse_exclusions(text)
@@ -273,22 +273,30 @@ def _render_index_exclusions(kb_manager, entry: dict):
     if note.get("name") == name:
         _container.info(note["text"])
     registered = kb_manager.exclusions_of(entry)
-    with _container.expander(f"📂 {EXCLUSIONS_LABEL}", expanded=False):
-        patterns, errors = _exclusions_input(st, f"idx_{name}", str(info["source"]), registered)
+    source = str(info["source"])
+    # Il riquadro resta aperto finché nel campo c'è qualcosa di non salvato:
+    # altrimenti al primo giro della pagina si richiude e nasconde gli errori
+    # (visto nell'app: scrivendo nel campo il riquadro si chiudeva).
+    typed = st.session_state.get(_exclusions_key(f"idx_{name}", source, registered))
+    dirty = typed is not None and typed != exclusions_text(registered)
+    with _container.expander(f"📂 {EXCLUSIONS_LABEL}", expanded=dirty):
+        patterns, errors = _exclusions_input(st, f"idx_{name}", source, registered)
         st.caption(
             "È l'elenco registrato con questo indice. Le cartelle e i file che cominciano "
             "con il punto restano fuori sempre. Dopo «Salva» non parte niente: i file "
             "escono ed entrano al prossimo «🔄 Aggiorna», senza rifare l'indice."
         )
-        if st.button("💾 Salva", key=f"kb_excl_save_{name}", use_container_width=True):
-            if errors:
-                st.warning("Non ho salvato niente: prima correggi le righe segnate qui sopra.")
-                return
-            result = kb_manager.set_exclusions(name, patterns)
-            if result["status"] == "saved":
-                st.session_state[KB_EXCLUSIONS_NOTE_KEY] = {"name": name, "text": result["message"]}
-                st.rerun()
-            (st.error if result["status"] == "error" else st.info)(result["message"])
+        save = st.button("💾 Salva", key=f"kb_excl_save_{name}", use_container_width=True)
+        if save and errors:
+            st.warning("Non ho salvato niente: prima correggi le righe segnate qui sopra.")
+    if not save or errors:
+        return
+    result = kb_manager.set_exclusions(name, patterns)
+    if result["status"] == "saved":
+        st.session_state[KB_EXCLUSIONS_NOTE_KEY] = {"name": name, "text": result["message"]}
+        st.rerun()
+    # «niente da salvare», un'altra scheda al lavoro, un errore: fuori dal riquadro, che è chiuso
+    (_container.error if result["status"] == "error" else _container.info)(result["message"])
 
 
 def render_knowledge_base_config(connection_type: str, base_url: str = "", container=None):

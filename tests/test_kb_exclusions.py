@@ -348,6 +348,10 @@ def _button(at, label):
     return next((b for b in at.sidebar.button if b.label == label), None)
 
 
+def _box(at):
+    return next(e for e in at.sidebar.expander if e.label == "📂 Cartelle escluse")
+
+
 def _errors(at):
     return "\n".join(e.value for e in at.sidebar.error)
 
@@ -361,12 +365,15 @@ def test_nell_app_il_campo_dell_indice_in_uso_salva_dice_i_file_e_aggiorna_li_to
     at, _ = _app(monkeypatch, tmp_path, use_knowledge_base=True)
     [field] = _area(at)
     assert field.value == "archivio", "l'elenco registrato con l'indice, così com'è"
+    assert _box(at).proto.expanded is False, "fra le azioni poco in vista: chiuso"
 
     # un valore rifiutato: lo dice, e «Salva» non salva
     field.set_value("archivio\n/home/gilles/_demo\n..").run()
     assert not at.exception, at.exception
     assert "riga 2, «/home/gilles/_demo»: è un percorso assoluto" in _errors(at)
     assert "riga 3, «..»" in _errors(at)
+    # finché c'è qualcosa di non salvato il riquadro resta aperto, se no gli errori non si vedono
+    assert _box(at).proto.expanded is True
     _button(at, "💾 Salva").click().run()
     assert _new_manager().list_indexes()[0]["info"]["exclusions"] == ["archivio"]
 
@@ -383,6 +390,7 @@ def test_nell_app_il_campo_dell_indice_in_uso_salva_dice_i_file_e_aggiorna_li_to
     assert check.get_stats()["chunk_count"] == chunks
     [field] = _area(at)
     assert field.value == "archivio\n_demo"
+    assert _box(at).proto.expanded is False
 
     # «Aggiorna»: il riepilogo dice quanti sono usciti perché esclusi
     next(b for b in at.sidebar.button if b.key == "kb_index_update").click().run()
