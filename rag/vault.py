@@ -3,6 +3,7 @@
 # ============================================================================
 # Riconoscimento automatico vault Obsidian, LogSeq, Notion Export.
 # Filtro file per tipo vault, parser .canvas.
+# v1.19.0 — i nascosti non si indicizzano (is_hidden, in list_files).
 # (v1.18.0 — l'aggiornamento dei soli file cambiati sta in rag/incremental.py:
 # get_files_to_update, che guardava solo la data e che nessuno chiamava, non c'è più.)
 # ============================================================================
@@ -71,17 +72,36 @@ def exclusion_patterns(folder_path: str, configured=None) -> list:
     return patterns
 
 
+def is_hidden(file_path, root) -> bool:
+    """
+    v1.19.0 — True se il nome del file, o di una cartella del suo percorso
+    RELATIVO alla sorgente, comincia con il punto («.claude/nota.md»,
+    «progetti/.bozze/x.md», «.nascosto.md»). La sorgente stessa può stare
+    dentro una cartella nascosta (~/.config/qualcosa): conta solo quello che
+    c'è sotto di lei.
+    """
+    try:
+        parts = Path(file_path).relative_to(root).parts
+    except ValueError:
+        parts = Path(file_path).parts[-1:]
+    return any(part.startswith(".") for part in parts)
+
+
 def list_files(folder_path: str, extensions, recursive: bool = True, patterns=None) -> list:
     """
     v1.16.1 — I file da indicizzare, in un posto solo: lo usano il conteggio
-    del pannello, la stima del tempo e LocalFolderAdapter.
+    del pannello, la stima del tempo, LocalFolderAdapter e «Aggiorna».
+
+    v1.19.0 — le cartelle e i file nascosti (nome che comincia con il punto,
+    nel percorso relativo alla sorgente) non entrano mai. Non è una voce
+    dell'elenco delle esclusioni e non si può spegnere.
     """
     root = Path(folder_path)
     glob_fn = root.rglob if recursive else root.glob
     seen, files = set(), []
     for ext in extensions:
         for f in glob_fn(f'*{ext}'):
-            if f in seen or not f.is_file() or is_excluded(f, root, patterns):
+            if f in seen or not f.is_file() or is_hidden(f, root) or is_excluded(f, root, patterns):
                 continue
             seen.add(f)
             files.append(f)
