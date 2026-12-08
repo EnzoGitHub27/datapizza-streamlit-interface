@@ -1,5 +1,5 @@
 # rag/index_info.py
-# DeepAiUG v1.18.1 - Che cosa c'è negli indici della Knowledge Base
+# DeepAiUG v1.19.1 - Che cosa c'è negli indici della Knowledge Base
 # ============================================================================
 # v1.17.0 — ogni sorgente ha il suo indice, cioè la sua raccolta in ChromaDB,
 # con un nome stabile ricavato dal tipo e da una chiave della sorgente. Il
@@ -60,9 +60,24 @@ FIELDS = (
     "building",       # 1 su una raccolta provvisoria che si riempie a gruppi: si può riprendere
     "files_total",    # i file da indicizzare (raccolta provvisoria)
     "files_done",     # i file già scritti (raccolta provvisoria)
+    # v1.19.1 — i PDF che non sono entrati nell'indice
+    "pdf_no_text",           # quanti PDF senza testo (scansioni: solo immagini)
+    "pdf_no_text_names",     # i loro percorsi relativi (i primi PDF_NAMES_KEPT)
+    "pdf_unreadable",        # quanti PDF non letti (rovinati, protetti)
+    "pdf_unreadable_names",  # i loro percorsi relativi (i primi PDF_NAMES_KEPT)
 )
 # I campi che sono liste: nei metadati di ChromaDB stanno come testo JSON
-LIST_FIELDS = ("extensions", "exclusions")
+LIST_FIELDS = ("extensions", "exclusions", "pdf_no_text_names", "pdf_unreadable_names")
+# v1.19.1 — dei PDF non indicizzati si registra il numero vero e, dei nomi, al
+# massimo questi: i metadati della raccolta si rileggono a ogni giro della pagina
+PDF_NAMES_KEPT = 100
+# quanti nomi si scrivono nel riepilogo che passa, prima di «e altri N»
+PDF_NAMES_SHOWN = 10
+PDF_FIELDS = ("pdf_no_text", "pdf_no_text_names", "pdf_unreadable", "pdf_unreadable_names")
+PDF_ADVICE = (
+    "L'app non legge il testo dentro le immagini: per farli entrare vanno passati prima "
+    "da un programma di riconoscimento del testo (OCR)."
+)
 
 # v1.17.0 — i nomi delle raccolte
 COLLECTION_PREFIX = "kb_"
@@ -438,17 +453,73 @@ def _short_model(tag: str) -> str:
     return str(tag).rsplit("/", 1)[-1]
 
 
+def new_source_plan(
+    existing: Optional[Dict[str, Any]],
+    wanted: Dict[str, Any],
+    active_model: str = "",
+    interrupted: bool = False,
+) -> Dict[str, Any]:
+    """
+    v1.19.1 — Che cosa farà il pulsante di «Indicizza una sorgente nuova» con
+    la sorgente scritta: {"mode": "new" | "update" | "rebuild", "reasons": [...],
+    "why": una frase, quando si rifà per un motivo che non è un parametro cambiato}.
+
+    - nessun indice: "new";
+    - una cartella o un vault con un indice fatto con gli stessi parametri
+      (dimensione dei chunk, sovrapposizione, estensioni, sottocartelle: gli
+      stessi confronti di «Aggiorna», vedi rebuild_reasons) e lo stesso
+      modello degli embedding: "update", cioè solo i file nuovi, cambiati e
+      tolti. Le cartelle escluse non contano: se sono diverse si salvano e ci
+      pensa l'aggiornamento;
+    - tutto il resto: "rebuild", come fino alla 1.19.0. Una wiki (non ha
+      «Aggiorna»), un indice senza i dati che servono (fatto prima della
+      1.17.0), un'indicizzazione di questa sorgente rimasta a metà (il
+      pulsante riparte da capo: per continuare c'è «Riprendi»).
+    """
+    if existing is None:
+        return {"mode": "new", "reasons": []}
+    info = existing.get("info") or {}
+    if info.get("source_type", "local") != "local":
+        return {"mode": "rebuild", "reasons": []}
+    if interrupted:
+        return {"mode": "rebuild", "reasons": []}
+    if info.get("extensions") is None or info.get("chunk_size") is None:
+        return {"mode": "rebuild", "reasons": [], "why": (
+            "è stato costruito prima della versione 1.17.0 e non ha i dati che servono per "
+            "aggiornarlo a pezzi"
+        )}
+    reasons = rebuild_reasons(info, wanted)
+    if existing.get("stale"):
+        reasons.append(model_reason(existing, active_model))
+    return {"mode": "rebuild" if reasons else "update", "reasons": reasons}
+
+
+def model_reason(entry: Dict[str, Any], active_model: str) -> str:
+    """«il modello degli embedding (era X, ora Y)»: perché un indice non si aggiorna a pezzi."""
+    return (
+        f"il modello degli embedding (era {_short_model(entry.get('embedding_model') or 'non registrato')}, "
+        f"ora {_short_model(active_model)})"
+    )
+
+
 def new_source_note(
     entries: List[Dict[str, Any]],
     source_type: Optional[str],
     key: str,
     chunk_size: int,
     chunk_overlap: int,
+    plan: Optional[Dict[str, Any]] = None,
+    estimate: Optional[str] = None,
 ) -> Optional[str]:
     """
     La riga prima del pulsante, in «Indicizza una sorgente nuova»: se la
-    sorgente scritta ha già un indice lo dice (verrà rifatto, non se ne fa un
-    doppione); se no, dice che gli altri indici restano.
+    sorgente scritta ha già un indice dice che cosa gli succederà (non se ne
+    fa un doppione); se no, dice che gli altri indici restano.
+
+    v1.19.1 — con `plan` (vedi new_source_plan) per cartelle e vault dice
+    quale delle due cose farà il pulsante: «verrà aggiornato, solo i file
+    cambiati», oppure «verrà rifatto, perché è cambiato: …», con la stima
+    (`estimate`, già scritta: «circa 392 chunk, ~1 min»), in una frase a parte.
     """
     if not key:
         return None
@@ -460,12 +531,26 @@ def new_source_note(
     info = existing.get("info") or {}
     dt = indexed_at(info)
     when = f" del {dt.strftime('%d/%m')}" if dt else ""
-    text = f"ℹ️ «{entry_name(existing)}» ha già un indice{when}: verrà rifatto"
+    head = f"ℹ️ «{entry_name(existing)}» ha già un indice{when}: "
+    plan = plan or {}
+    if plan.get("mode") == "update":
+        return head + (
+            "verrà aggiornato, solo i file cambiati (nuovi, cambiati e tolti). "
+            "Gli altri restano come sono, senza ricalcolo."
+        )
+    tail = " Quello di adesso resta finché il nuovo non è completo."
+    if plan.get("reasons") or plan.get("why"):
+        why = ("perché è cambiato: " + "; ".join(plan["reasons"])) if plan.get("reasons") else f"perché {plan['why']}"
+        text = head + f"verrà rifatto, {why}."
+        if estimate:
+            text += f" Stima: {estimate}."
+        return text + tail
+    text = head + "verrà rifatto"
     params = format_params(info)
     new_params = f"{int(chunk_size)}/{int(chunk_overlap)}"
     if params and params != new_params:
         text += f" con chunk {new_params} (ora è {params})"
-    return text + ". Quello di adesso resta finché il nuovo non è completo."
+    return text + "." + tail
 
 
 def conversation_notice(
@@ -622,6 +707,90 @@ def exclusions_saved_text(shown: str, preview: Dict[str, Any]) -> str:
         f"Al prossimo «🔄 Aggiorna» {_plural(out, 'file uscirà', 'file usciranno')} dall'indice e "
         f"{_plural(incoming, 'entrerà', 'entreranno')}. Non è partito niente: premi «🔄 Aggiorna» quando vuoi."
     )
+
+
+# ----------------------------------------------------------------------------
+# v1.19.1 — i PDF che non entrano nell'indice: senza testo, o non letti
+# ----------------------------------------------------------------------------
+
+def pdf_fields(skipped: Optional[Dict[str, List[str]]]) -> Dict[str, Any]:
+    """
+    I quattro campi da registrare con l'indice, da {"no_text": [...],
+    "unreadable": [...]}. Sempre tutti e quattro: None dove non c'è niente,
+    così il dato di prima sparisce (vedi to_metadata).
+    """
+    skipped = skipped or {}
+    fields: Dict[str, Any] = {}
+    for key in ("no_text", "unreadable"):
+        names = sorted(str(n) for n in (skipped.get(key) or []))
+        fields[f"pdf_{key}"] = len(names) or None
+        fields[f"pdf_{key}_names"] = names[:PDF_NAMES_KEPT] or None
+    return fields
+
+
+def pdf_skipped(info: Optional[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    """I PDF non indicizzati registrati con un indice: {"no_text": {"count", "names"}, "unreadable": {...}}."""
+    info = info or {}
+    result = {}
+    for key in ("no_text", "unreadable"):
+        names = [str(n) for n in (info.get(f"pdf_{key}_names") or [])]
+        try:
+            count = int(info.get(f"pdf_{key}") or 0)
+        except (TypeError, ValueError):
+            count = 0
+        result[key] = {"count": max(count, len(names)), "names": names}
+    return result
+
+
+def _names_text(names: List[str], count: int, shown: int = PDF_NAMES_SHOWN) -> str:
+    """«a.pdf, b.pdf e altri 3»: i primi `shown`, poi quanti ne restano."""
+    text = ", ".join(names[:shown])
+    rest = int(count) - min(len(names), shown)
+    if rest > 0:
+        text += f" e {'altro' if rest == 1 else 'altri'} {thousands(rest)}" if text else f"{thousands(rest)}"
+    return text
+
+
+def pdf_counts_text(info: Optional[Dict[str, Any]]) -> Optional[str]:
+    """
+    La riga che resta sotto le statistiche dell'indice: «2 PDF senza testo,
+    non indicizzati», «1 PDF non letto», o tutte e due. None se non ce ne sono.
+    """
+    skipped = pdf_skipped(info)
+    parts = []
+    if skipped["no_text"]["count"]:
+        n = skipped["no_text"]["count"]
+        parts.append(f"{thousands(n)} PDF senza testo, non {'indicizzato' if n == 1 else 'indicizzati'}")
+    if skipped["unreadable"]["count"]:
+        n = skipped["unreadable"]["count"]
+        parts.append(f"{thousands(n)} PDF non {'letto' if n == 1 else 'letti'}")
+    return " · ".join(parts) or None
+
+
+def pdf_notice(info: Optional[Dict[str, Any]]) -> Optional[str]:
+    """
+    L'avviso nel riepilogo di un'indicizzazione e di «Aggiorna»:
+    «⚠️ 2 PDF senza testo, non indicizzati: a.pdf, b.pdf. L'app non legge…
+    1 PDF non letto (rovinato o protetto): c.pdf.» None se non ce ne sono.
+    """
+    skipped = pdf_skipped(info)
+    sentences = []
+    item = skipped["no_text"]
+    if item["count"]:
+        n = item["count"]
+        sentences.append(
+            f"{thousands(n)} PDF senza testo, non {'indicizzato' if n == 1 else 'indicizzati'}: "
+            f"{_names_text(item['names'], n)}. {PDF_ADVICE}"
+        )
+    item = skipped["unreadable"]
+    if item["count"]:
+        n = item["count"]
+        sentences.append(
+            f"{thousands(n)} PDF non {'letto' if n == 1 else 'letti'} "
+            f"({'rovinato o protetto' if n == 1 else 'rovinati o protetti'}): "
+            f"{_names_text(item['names'], n)}."
+        )
+    return ("⚠️ " + " ".join(sentences)) if sentences else None
 
 
 def rebuild_reasons(info: Dict[str, Any], wanted: Dict[str, Any]) -> List[str]:

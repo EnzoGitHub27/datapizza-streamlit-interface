@@ -1,6 +1,9 @@
 # ui/sidebar/knowledge_base.py
-# DeepAiUG v1.19.0 - Sidebar: il pannello della Knowledge Base
+# DeepAiUG v1.19.1 - Sidebar: il pannello della Knowledge Base
 # ============================================================================
+# 🆕 v1.19.1: i PDF senza testo e quelli non letti si vedono (nell'esito e sotto
+#    le statistiche); il pulsante di «Indicizza una sorgente nuova», su una
+#    cartella che ha già un indice con gli stessi parametri, lo aggiorna.
 # 🆕 v1.19.0: «📂 Cartelle escluse» nell'indice in uso e in «Indicizza una
 #    sorgente nuova»; «🧹 Libera spazio» guarda anche la KB Chat.
 # 🆕 v1.18.0: «🔄 Aggiorna» ricalcola solo i file cambiati dell'indice scelto
@@ -69,6 +72,14 @@ import time
 # indicizzazione, mostrato al giro dopo
 KB_CONVERSATION_NOTICE_KEY = "kb_conversation_notice"
 KB_INDEX_DONE_KEY = "kb_index_done"
+# v1.19.1 — l'avviso dei PDF senza testo o non letti, sotto l'esito
+KB_INDEX_WARN_KEY = "kb_index_warn"
+# v1.19.1 — un lavoro finito con un errore: si dice al giro dopo, in cima, così
+# le statistiche e le righe sotto sono quelle dell'indice com'è rimasto
+KB_INDEX_FAIL_KEY = "kb_index_fail"
+# v1.19.1 — quante volte «Indicizza una sorgente nuova» è stato richiuso da un
+# lavoro riuscito (vedi _close_new_source)
+KB_NEW_SOURCE_TURN_KEY = "kb_new_source_turn"
 # v1.17.0 — il menu «Indice in uso», l'azione in attesa di conferma (rifare o
 # cancellare), e la sorgente da proporre in «Indicizza una sorgente nuova»
 # quando si apre una conversazione salvata
@@ -203,6 +214,16 @@ def _preselect_index(options: list, routing: dict) -> int:
 
 # Container di modulo — settato da render_knowledge_base_config()
 _container = None
+
+
+def _close_new_source() -> None:
+    """
+    v1.19.1 — Dopo un'indicizzazione o un aggiornamento riusciti il riquadro
+    «Indicizza una sorgente nuova» si richiude. Streamlit 1.53 non lascia
+    chiudere un riquadro dal codice: al giro dopo lo si disegna nell'altro dei
+    suoi due posti, e un riquadro in un posto nuovo nasce chiuso.
+    """
+    st.session_state[KB_NEW_SOURCE_TURN_KEY] = st.session_state.get(KB_NEW_SOURCE_TURN_KEY, 0) + 1
 
 
 # ----------------------------------------------------------------------------
@@ -344,44 +365,68 @@ def render_knowledge_base_config(connection_type: str, base_url: str = "", conta
     else:
         _container.success("🔒 Privacy reale - dati e chat restano nella tua rete")
 
-    # v1.16.3 — l'esito dell'ultima indicizzazione, e l'avviso lasciato
-    # dall'apertura di una conversazione la cui cartella non ha un indice
-    done = st.session_state.pop(KB_INDEX_DONE_KEY, None)
-    if done:
-        _container.success(done)
-    notice = st.session_state.get(KB_CONVERSATION_NOTICE_KEY)
-    if notice:
-        _container.warning(notice)
-
     panel = _container
     kb_manager: KnowledgeBaseManager = st.session_state.get("kb_manager")
+    notice = st.session_state.get(KB_CONVERSATION_NOTICE_KEY)
 
-    # ========== b) c) L'INDICE IN USO ==========
-    # v1.17.0 — gli indici già fatti, in un menu: si sceglie e si interroga
-    # subito, senza riscrivere il percorso
-    entry = kb_manager.active_index() if kb_manager else None
-    entries = kb_manager.list_indexes() if kb_manager else []
-    changed = getattr(kb_manager.vector_store, "index_changed", None) if kb_manager else None
-    if changed:
-        # un'altra scheda del browser ha rifatto o cancellato l'indice in uso
-        kb_manager.vector_store.index_changed = None
-        _container.info(changed)
-    # v1.18.0 — un'indicizzazione rimasta a metà: «Riprendi» o «Butta via»
-    if kb_manager:
-        _render_interrupted(kb_manager, entries)
-    entry = _render_index_menu(kb_manager, entries, entry)
-    # v1.18.1 — le cartelle di indici vecchi rimaste sul disco
-    if kb_manager:
-        _render_old_folders(kb_manager)
+    # v1.19.1 — tutto quello che sta sopra «Indicizza una sorgente nuova» va in
+    # un contenitore solo. Lì dentro gli elementi vanno e vengono (un esito, la
+    # riga dei PDF, una conferma), e Streamlit riconosce un riquadro dal posto
+    # che occupa: quando il posto cambiava lo prendeva per uno nuovo e lo
+    # ridisegnava chiuso, mentre si scriveva il percorso (dalla 1.17.0).
+    # Così il riquadro è sempre allo stesso posto, e aperto a mano resta aperto.
+    _container = panel.container()
+    try:
+        # v1.16.3 — l'esito dell'ultima indicizzazione, e l'avviso lasciato
+        # dall'apertura di una conversazione la cui cartella non ha un indice
+        done = st.session_state.pop(KB_INDEX_DONE_KEY, None)
+        if done:
+            _container.success(done)
+        fail = st.session_state.pop(KB_INDEX_FAIL_KEY, None)
+        if fail:
+            _container.error(fail)
+        warn = st.session_state.pop(KB_INDEX_WARN_KEY, None)
+        if warn:
+            _container.warning(warn)
+        if notice:
+            _container.warning(notice)
+
+        # ========== b) c) L'INDICE IN USO ==========
+        # v1.17.0 — gli indici già fatti, in un menu: si sceglie e si interroga
+        # subito, senza riscrivere il percorso
+        entry = kb_manager.active_index() if kb_manager else None
+        entries = kb_manager.list_indexes() if kb_manager else []
+        changed = getattr(kb_manager.vector_store, "index_changed", None) if kb_manager else None
+        if changed:
+            # un'altra scheda del browser ha rifatto o cancellato l'indice in uso
+            kb_manager.vector_store.index_changed = None
+            _container.info(changed)
+        # v1.18.0 — un'indicizzazione rimasta a metà: «Riprendi» o «Butta via»
+        if kb_manager:
+            _render_interrupted(kb_manager, entries)
+        entry = _render_index_menu(kb_manager, entries, entry)
+        # v1.18.1 — le cartelle di indici vecchi rimaste sul disco
+        if kb_manager:
+            _render_old_folders(kb_manager)
+    finally:
+        _container = panel
 
     # ========== d) UNA SORGENTE NUOVA ==========
     # Chiuso se c'è almeno un indice, aperto se non ce n'è nessuno (o se una
-    # conversazione appena aperta chiede una cartella che non ha un indice)
-    _container = panel.expander(NEW_SOURCE_LABEL, expanded=not entries or bool(notice))
+    # conversazione appena aperta chiede una cartella che non ha un indice).
+    # Due posti, uno occupato dal riquadro e l'altro da un segnaposto vuoto: si
+    # scambiano per richiuderlo dopo un lavoro riuscito (vedi _close_new_source).
+    places = panel.container()
+    second = st.session_state.get(KB_NEW_SOURCE_TURN_KEY, 0) % 2 == 1
+    if second:
+        places.empty()
+    _container = places.expander(NEW_SOURCE_LABEL, expanded=not entries or bool(notice))
     try:
         _render_new_source()
     finally:
         _container = panel
+    if not second:
+        places.empty()
 
     if entries:
         _render_rag_params()
@@ -597,11 +642,17 @@ def _resume(kb_manager, item: dict):
             f"{index_info.counts_text(stats.get('document_count', 0), stats.get('chunk_count', 0))}; "
             f"la ripresa ha preso {index_info.format_seconds(time.monotonic() - started)}"
         )
+        st.session_state[KB_INDEX_WARN_KEY] = index_info.pdf_notice(stats.get("index"))
         st.session_state.pop(KB_CONVERSATION_NOTICE_KEY, None)
+        _close_new_source()
         st.rerun()
     progress_bar.empty()
     plan_slot.empty()
-    (_container.error if result["status"] == "error" else _container.warning)(result["message"])
+    if result["status"] == "error":
+        # v1.19.1 — si riparte: quello che c'è sopra è già disegnato, e dice i numeri di prima
+        st.session_state[KB_INDEX_FAIL_KEY] = result["message"]
+        st.rerun()
+    _container.warning(result["message"])
 
 
 def _update(kb_manager, entry: dict, confirm_missing: bool = False):
@@ -632,15 +683,24 @@ def _update(kb_manager, entry: dict, confirm_missing: bool = False):
     st.session_state.pop(KB_INDEX_PENDING_KEY, None)
     if status in ("done", "nothing"):
         st.session_state.pop(KB_EXCLUSIONS_NOTE_KEY, None)
-    if status == "done":
-        st.session_state[KB_INDEX_DONE_KEY] = result["message"]
+    message = result["message"]
+    if status == "nothing":
+        message += f" (controllo fatto in {index_info.format_seconds(result.get('seconds', 0))})"
+    # v1.19.1 — le statistiche e la riga dei PDF, qui sopra, sono già disegnate
+    # con i dati di prima del controllo. Se sono cambiati si riparte, e l'esito
+    # si legge in cima al giro dopo: anche con «Niente da aggiornare», quando
+    # l'elenco dei PDF è appena cambiato (o si è svuotato) o ha un avviso da dare.
+    if status == "done" or (status == "nothing" and (result.get("pdf_notice") or result.get("pdf_changed"))):
+        st.session_state[KB_INDEX_DONE_KEY] = message
+        st.session_state[KB_INDEX_WARN_KEY] = result.get("pdf_notice")
+        _close_new_source()
         st.rerun()
     progress_bar.empty()
     plan_slot.empty()
     if status == "nothing":
-        _container.success(
-            f"{result['message']} (controllo fatto in {index_info.format_seconds(result.get('seconds', 0))})"
-        )
+        # sopra non è cambiato niente: l'esito si scrive qui, senza ripartire
+        _close_new_source()
+        _container.success(message)
     elif status == "rebuild":
         # non parte: si dice perché e si propone «Rifai», con la stima
         st.session_state[KB_INDEX_PENDING_KEY] = {"action": "rebuild", "name": name, "why": result["message"]}
@@ -651,7 +711,9 @@ def _update(kb_manager, entry: dict, confirm_missing: bool = False):
         }
         st.rerun()
     elif status == "error":
-        _container.error(result["message"])
+        # può essersi fermato a metà: le righe sopra direbbero l'indice di prima
+        st.session_state[KB_INDEX_FAIL_KEY] = result["message"]
+        st.rerun()
     else:
         _container.warning(result["message"])
 
@@ -1045,7 +1107,8 @@ def _render_local_folder_from_yaml(source: dict, adapter_config: dict):
     exclusions = _local_exclusions(f"yaml_{source_id}", folder_path, vault_info, found_slot)
 
     # Parametri Chunking
-    _render_chunking_params(key_prefix=f"local_{source_id}", source_type="local", source=folder_path)
+    _render_chunking_params(key_prefix=f"local_{source_id}", source_type="local", source=folder_path,
+                            extensions=extensions, recursive=recursive)
 
     # Pulsante indicizzazione
     if _container.button("🔄 Indicizza Documenti", use_container_width=True, type="primary"):
@@ -1062,7 +1125,7 @@ def _render_local_folder_from_yaml(source: dict, adapter_config: dict):
             st.session_state[VAULT_FILE_COUNT_KEY] = len(
                 list_files(folder_path, extensions, recursive, exclusions)
             )
-            _sync_source("local", final_config)
+            _sync_source("local", final_config, refresh=True)
         else:
             _container.error("❌ Percorso cartella non valido")
 
@@ -1116,7 +1179,8 @@ def _render_local_folder_config():
     exclusions = _local_exclusions("local", folder_path, vault_info, found_slot)
 
     # Parametri Chunking
-    _render_chunking_params(key_prefix="local", source_type="local", source=folder_path)
+    _render_chunking_params(key_prefix="local", source_type="local", source=folder_path,
+                            extensions=extensions, recursive=recursive)
 
     # Pulsante indicizzazione
     if _container.button("🔄 Indicizza Documenti", use_container_width=True, type="primary"):
@@ -1133,7 +1197,7 @@ def _render_local_folder_config():
             st.session_state[VAULT_FILE_COUNT_KEY] = len(
                 list_files(folder_path, extensions, recursive, exclusions)
             )
-            _sync_source("local", adapter_config)
+            _sync_source("local", adapter_config, refresh=True)
         else:
             _container.error("❌ Percorso cartella non valido")
 
@@ -1190,7 +1254,8 @@ def _render_vault_config(vault_type: str):
         _container.warning("⚠️ Percorso non trovato")
 
     # Parametri Chunking
-    _render_chunking_params(key_prefix=f"vault_{vault_type}", source_type="local", source=folder_path)
+    _render_chunking_params(key_prefix=f"vault_{vault_type}", source_type="local", source=folder_path,
+                            extensions=vault_info['include_ext'], recursive=True)
 
     # Pulsante indicizzazione
     if _container.button(
@@ -1210,7 +1275,7 @@ def _render_vault_config(vault_type: str):
             st.session_state[VAULT_SESSION_KEY]    = vault_info
             st.session_state[VAULT_LAST_SYNC_KEY]  = time.time()
             st.session_state[VAULT_FILE_COUNT_KEY] = len(file_list)
-            _sync_source("local", adapter_config)
+            _sync_source("local", adapter_config, refresh=True)
         else:
             _container.error(f"❌ Percorso {vault_info['label']} non valido")
 
@@ -1375,9 +1440,70 @@ def _show_local_plan(slot, n_documents: int, n_chunks: int, eta_seconds: float, 
     )
 
 
-def _sync_source(source_type: str, config: dict):
+def _refresh_source(kb_manager, adapter) -> bool:
+    """
+    v1.19.1 — Il pulsante della sorgente nuova su una cartella che ha già un
+    indice fatto con gli stessi parametri: fa un «Aggiorna» (solo i file
+    nuovi, cambiati e tolti) e mette in uso quell'indice. Stessa barra, stesso
+    riepilogo e stesse protezioni di «Aggiorna». Restituisce False se non è il
+    caso di aggiornare: allora chi chiama indicizza per intero, come prima.
+    """
+    plan_slot = _container.empty()
+    progress_bar = _container.progress(0, text="🔎 Confronto la cartella con l'indice…")
+
+    def _ui_progress(status: str, frac: float):
+        progress_bar.progress(min(frac, 1.0), text=status)
+
+    def _ui_plan(counts: dict, n_chunks: int, eta_seconds: float):
+        work = (
+            f"{index_info.thousands(n_chunks)} chunk da ricalcolare, {format_eta(max(1, eta_seconds))}"
+            if n_chunks else "nessun chunk da ricalcolare"
+        )
+        plan_slot.info(f"🔎 Trovati: {index_info.found_text(counts)}  \n⏱️ {work}")
+
+    result = kb_manager.refresh_source(
+        adapter, kb_manager.chunker, progress_callback=_ui_progress, plan_callback=_ui_plan
+    )
+    status = result["status"]
+    progress_bar.empty()
+    plan_slot.empty()
+    if status == "full":
+        return False
+    if status in ("done", "nothing", "confirm"):
+        # l'indice aggiornato è quello in uso: il menu lo segue al giro dopo
+        st.session_state.pop(KB_CONVERSATION_NOTICE_KEY, None)
+        st.session_state.pop(KB_SOURCE_PRESELECT_KEY, None)
+        st.session_state.pop(KB_INDEX_PENDING_KEY, None)
+        if status == "confirm":
+            # più della metà dei file non si trova più: si chiede, sotto l'indice
+            st.session_state[KB_INDEX_PENDING_KEY] = {
+                "action": "update_confirm", "name": result["name"], "message": result["message"],
+            }
+        else:
+            st.session_state.pop(KB_EXCLUSIONS_NOTE_KEY, None)
+            message = result["message"]
+            if status == "nothing":
+                message += f" (controllo fatto in {index_info.format_seconds(result.get('seconds', 0))})"
+            st.session_state[KB_INDEX_DONE_KEY] = message
+            st.session_state[KB_INDEX_WARN_KEY] = result.get("pdf_notice")
+        _close_new_source()
+        st.rerun()
+    if status == "error":
+        # può essersi fermato a metà: si riparte, come per «Aggiorna»
+        st.session_state[KB_INDEX_FAIL_KEY] = result["message"]
+        st.rerun()
+    _container.warning(result["message"])
+    return True
+
+
+def _sync_source(source_type: str, config: dict, refresh: bool = False):
     """
     Sincronizza una sorgente creando l'adapter appropriato.
+
+    v1.19.1 — con `refresh` (i pulsanti di «Indicizza una sorgente nuova» per
+    cartelle e vault): se la cartella ha già un indice fatto con gli stessi
+    parametri e lo stesso modello, lo aggiorna invece di rifarlo. «Rifai» non
+    lo passa: rifà sempre.
     """
     kb_manager: KnowledgeBaseManager = st.session_state["kb_manager"]
 
@@ -1408,6 +1534,9 @@ def _sync_source(source_type: str, config: dict):
 
     kb_manager.set_adapter(adapter)
 
+    if refresh and source_type == "local" and _refresh_source(kb_manager, adapter):
+        return
+
     # Stima del tempo prima dell'indicizzazione: per le wiki dalle pagine
     # (v1.15.0); per cartelle e vault dai chunk, appena tagliati (v1.16.3)
     plan_slot = _container.empty()
@@ -1437,9 +1566,11 @@ def _sync_source(source_type: str, config: dict):
             f"{index_info.counts_text(stats.get('document_count', 0), stats.get('chunk_count', 0))} "
             f"in {format_remaining(time.monotonic() - started).lstrip('~')}"
         )
+        st.session_state[KB_INDEX_WARN_KEY] = index_info.pdf_notice(stats.get("index"))
         st.session_state.pop(KB_CONVERSATION_NOTICE_KEY, None)
         st.session_state.pop(KB_SOURCE_PRESELECT_KEY, None)
         st.session_state.pop(KB_EXCLUSIONS_NOTE_KEY, None)
+        _close_new_source()
         # v1.17.0 — l'indice appena fatto è quello in uso: il menu e lo stato
         # del vault lo seguono al giro dopo
         st.rerun()
@@ -1486,10 +1617,12 @@ def _show_last_sync_info(source_type: str, config: dict):
 
 
 def _render_chunking_params(key_prefix: str, source_type: str = None, source: str = None,
-                            api_path: str = None, namespaces=None):
+                            api_path: str = None, namespaces=None,
+                            extensions=None, recursive=None):
     """
     Renderizza parametri di chunking e, sotto, la riga che dice se la sorgente
-    scritta ha già un indice (v1.17.0).
+    scritta ha già un indice (v1.17.0) e, per cartelle e vault, se il pulsante
+    lo aggiornerà o lo rifarà (v1.19.1: servono estensioni e sottocartelle).
     """
     with _container.expander("⚙️ Parametri Chunking", expanded=False):
         st.caption("Controlla come i documenti vengono suddivisi")
@@ -1530,22 +1663,42 @@ def _render_chunking_params(key_prefix: str, source_type: str = None, source: st
 
         st.caption(f"📊 Ratio overlap: {chunk_overlap/chunk_size*100:.0f}%")
 
-    _render_new_source_note(source_type, source, api_path, namespaces, chunk_size, chunk_overlap)
+    _render_new_source_note(source_type, source, api_path, namespaces, chunk_size, chunk_overlap,
+                            extensions, recursive)
 
 
-def _render_new_source_note(source_type, source, api_path, namespaces, chunk_size: int, chunk_overlap: int):
+def _render_new_source_note(source_type, source, api_path, namespaces, chunk_size: int, chunk_overlap: int,
+                            extensions=None, recursive=None):
     """
     v1.17.0 — Prima del pulsante: se la sorgente scritta ha già un indice lo
-    dice («verrà rifatto», non se ne fa un doppione); se no, dice che gli
-    altri indici restano. (La riga «l'indice di X verrà sostituito» della
-    1.16.3 non c'è più: indicizzare una sorgente non tocca le altre.)
+    dice (non se ne fa un doppione); se no, dice che gli altri indici restano.
+    (La riga «l'indice di X verrà sostituito» della 1.16.3 non c'è più:
+    indicizzare una sorgente non tocca le altre.)
+
+    v1.19.1 — per cartelle e vault dice quale delle due cose farà il pulsante:
+    «verrà aggiornato, solo i file cambiati» se chunk, estensioni,
+    sottocartelle e modello sono quelli dell'indice che c'è; altrimenti «verrà
+    rifatto, perché è cambiato: …», con la stima del tempo.
     """
     kb_manager: KnowledgeBaseManager = st.session_state.get("kb_manager")
     if not kb_manager or not (source or "").strip():
         return
     key = index_info.source_key(source_type, source, api_path=api_path, namespaces=namespaces)
+    plan, estimate = None, None
+    if source_type == "local" and extensions is not None:
+        plan = kb_manager.new_source_plan(source, {
+            "chunk_size": chunk_size, "chunk_overlap": chunk_overlap,
+            "extensions": list(extensions), "recursive": recursive,
+        })
+        if plan["mode"] == "rebuild" and plan.get("entry"):
+            chunks, seconds = index_info.rebuild_estimate(
+                plan["entry"].get("info") or {}, chunk_size, default=get_default_seconds_per_chunk()
+            )
+            if chunks:
+                estimate = f"circa {index_info.thousands(chunks)} chunk, {format_eta(max(5, seconds))}"
     text = index_info.new_source_note(
-        kb_manager.list_indexes(), source_type, key, chunk_size, chunk_overlap
+        kb_manager.list_indexes(), source_type, key, chunk_size, chunk_overlap,
+        plan=plan, estimate=estimate,
     )
     if text:
         _container.caption(text)
@@ -1596,6 +1749,7 @@ def _render_kb_stats(entry: dict):
             "⚠️ L'ultimo aggiornamento è rimasto a metà: l'indice si può interrogare; "
             "premi «🔄 Aggiorna» per finirlo."
         )
+    _render_pdf_skipped(info)
     over_text = index_info.over_limit_text(info, chunk_count)
     if over_text:
         _container.caption(
@@ -1622,6 +1776,36 @@ def _render_kb_stats(entry: dict):
             _container.caption(f"🌍 Embedding: `{short_name}`")
     elif kb_manager and kb_manager.vector_store.use_chromadb:
         _container.caption("⚠️ Embedding: non registrato (indice fatto prima della 1.15.0)")
+
+
+def _render_pdf_skipped(info: dict):
+    """
+    v1.19.1 — I PDF che non sono entrati nell'indice restano in vista: una
+    riga con il numero («2 PDF senza testo, non indicizzati») che si apre sui
+    nomi e su che cosa fare. Numero e nomi sono registrati con l'indice e si
+    aggiornano a ogni «Aggiorna»; se non ce ne sono la riga non compare.
+    """
+    text = index_info.pdf_counts_text(info)
+    if not text:
+        return
+    skipped = index_info.pdf_skipped(info)
+    with _container.expander(f"⚠️ {text}", expanded=False):
+        for key, title, advice in (
+            ("no_text", "Senza testo (solo immagini, come una scansione)", index_info.PDF_ADVICE),
+            ("unreadable", "Non letti (rovinati o protetti)",
+             "Prova ad aprirli con un lettore di PDF: se non si aprono nemmeno lì sono da rifare; "
+             "se chiedono una password, salvane una copia senza."),
+        ):
+            item = skipped[key]
+            if not item["count"]:
+                continue
+            st.caption(f"**{title}:**")
+            st.caption("  \n".join(f"`{name}`" for name in item["names"]))
+            rest = item["count"] - len(item["names"])
+            if rest > 0:
+                st.caption(f"…e {'altro' if rest == 1 else 'altri'} {index_info.thousands(rest)}.")
+            st.caption(advice)
+        st.caption("L'elenco si aggiorna a ogni «🔄 Aggiorna».")
 
 
 def _render_rag_params():

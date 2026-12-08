@@ -127,6 +127,10 @@ class Plan:
         self.excluded = 0                  # di questi, quelli che sul disco ci sono ancora: ora esclusi o nascosti
         self.unchanged = 0
         self.empty_docs = 0                # documenti letti che non danno chunk
+        # v1.19.1 — i PDF che non entrano: non sono mai nell'indice, quindi
+        # ogni confronto li riapre e l'elenco è sempre quello di adesso
+        self.pdf_no_text: List[str] = []     # si aprono ma non hanno testo (scansioni)
+        self.pdf_unreadable: List[str] = []  # pypdf non li legge (rovinati, protetti)
         self.chunks: Dict[str, List[Chunk]] = {}
         self.indexed_files = 0             # i file nell'indice prima di cominciare
         self.kept_chunks = 0               # i chunk dei file che restano come sono
@@ -151,6 +155,11 @@ class Plan:
     @property
     def nothing(self) -> bool:
         return not (self.to_write or self.touched or self.removed)
+
+    @property
+    def pdf_skipped(self) -> Dict[str, List[str]]:
+        """v1.19.1 — i PDF non indicizzati, in ordine: {"no_text": [...], "unreadable": [...]}."""
+        return {"no_text": sorted(self.pdf_no_text), "unreadable": sorted(self.pdf_unreadable)}
 
     @property
     def document_count(self) -> int:
@@ -210,6 +219,12 @@ def make_plan(collection, adapter, chunker, scan_progress: Callable[[int, int], 
             # vuoto o illeggibile: una ricostruzione non lo metterebbe
             if item is not None:
                 plan.removed.append(rel_path)
+            # v1.19.1 — se è un PDF, l'adapter sa dire perché
+            problem = (getattr(adapter, "pdf_problems", None) or {}).get(rel_path)
+            if problem == "no_text":
+                plan.pdf_no_text.append(rel_path)
+            elif problem == "unreadable":
+                plan.pdf_unreadable.append(rel_path)
             continue
         document.metadata["rel_path"] = rel_path
         chunks = chunker.chunk_document(document)

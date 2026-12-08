@@ -8,9 +8,9 @@ from pathlib import Path
 # VERSIONE
 # ============================================================================
 
-VERSION = "1.19.0"
+VERSION = "1.19.1"
 VERSION_STRING = f"v{VERSION}"
-VERSION_DESCRIPTION = "📂 Le cartelle escluse si vedono e si cambiano dal pannello della Knowledge Base, e cambiarle non fa rifare l'indice: basta «🔄 Aggiorna». Le cartelle e i file che cominciano con il punto non si indicizzano più: se un tuo indice ne aveva, il primo «Aggiorna» li toglie e lo dice."
+VERSION_DESCRIPTION = "🖼️ I PDF scansionati (solo immagini) non entrano nell'indice, e ora la Knowledge Base lo dice: «N PDF senza testo, non indicizzati», con i nomi. E «Indicizza una sorgente nuova», su una cartella che ha già un indice con gli stessi parametri, lo aggiorna invece di rifarlo. Dalla 1.19.0: le cartelle escluse si cambiano dal pannello."
 
 # ============================================================================
 # PATHS

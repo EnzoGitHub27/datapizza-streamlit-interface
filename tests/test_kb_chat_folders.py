@@ -202,8 +202,12 @@ def test_nell_app_libera_spazio_conta_e_pulisce_anche_la_kb_chat_con_una_riga_so
     assert not any(f.exists() for f in old_chat + [old_kb])
     side = _sidebar_text(at)
     assert "🧹 Spazio liberato: tolte 3 cartelle di indici vecchi, 7,0 MB." in side
-    assert not any(b.label == "🧹 Libera spazio" for b in at.sidebar.button)
     assert _folders() == [live] and "Sorgente: **Vault_Finto**" in side
+    # (AppTest somma il giro interrotto da st.rerun e quello nuovo, e in un contenitore
+    # tiene quello che il giro interrotto aveva disegnato in più; il browser lo toglie.
+    # Un giro pulito dà la pagina com'è.)
+    at.run()
+    assert not any(b.label == "🧹 Libera spazio" for b in at.sidebar.button)
     _restart()
     assert _search() == before
     assert index_info.cleaned_text({"count": 3, "bytes": 7 * 1024 * 1024, "failed": 0, "blocked": None}) in side
