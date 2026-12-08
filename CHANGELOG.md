@@ -9,6 +9,50 @@ e il progetto aderisce a [Semantic Versioning](https://semver.org/lang/it/).
 ## [Unreleased]
 
 ---
+## [1.19.0] — 2026-12-08
+
+Le cartelle escluse, dal pannello (giro 16). Nell'indice di un vault finivano anche le cartelle nascoste (`.claude/`, `.strumenti/`: 89 file su 2.939 nel vault su cui lavoro), e per togliere una cartella che non c'entra (`_demo/`, `Excalidraw/`) non c'era un posto dove scriverlo: bisognava cambiare a mano i dati dell'indice. Ora i nascosti restano fuori, le cartelle escluse si scrivono nel pannello, e cambiarle non fa rifare l'indice.
+
+> **Gli indici che hai restano come sono: non c'è niente da rifare.** Se dentro c'erano file di cartelle nascoste, il primo «🔄 Aggiorna» li toglie e lo dice nel riepilogo. Le esclusioni registrate con i tuoi indici, anche quelle scritte a mano, si leggono e si mostrano così come sono.
+
+### Aggiunto
+- **«📂 Cartelle escluse» nell'indice in uso** (`ui/sidebar/knowledge_base.py`, `rag/manager.py`: `set_exclusions`). Sotto «Rifai» e «Cancella», per cartelle e vault, un riquadro chiuso con l'elenco registrato con l'indice, una cartella per riga, e «💾 Salva». Dopo il salvataggio una riga dice quanti file usciranno e quanti entreranno al prossimo «Aggiorna» («Al prossimo «🔄 Aggiorna» 13 file usciranno dall'indice e 0 entreranno. Non è partito niente…»): li conta sul disco, senza calcolare embedding, e non fa partire niente
+- **Lo stesso campo in «➕ Indicizza una sorgente nuova»**, per cartelle e vault: già riempito con le esclusioni di serie del tipo di vault riconosciuto, e il numero dei file trovati segue il campo. Se la cartella scritta **ha già un indice**, il campo si apre con le esclusioni registrate con quell'indice, non con quelle di serie
+- **Che cosa si può scrivere** (`rag/vault.py`: `parse_exclusions`): nomi di cartelle o pezzi di percorso a partire dalla sorgente (`_demo`, `Excalidraw`, `logseq/bak`), confrontati pezzo per pezzo come prima. Si rifiutano, dicendo la riga: i percorsi assoluti, `..` e `.`, le righe vuote in mezzo, i doppioni, i caratteri jolly
+- **Il riepilogo di «Aggiorna» dice quanti file tolti lo sono perché ora sono esclusi o nascosti**: «0 nuovi, 0 cambiati, 13 tolti (13 perché ora esclusi o nascosti), 67 invariati · nessun chunk ricalcolato»
+- **«🧹 Libera spazio» conta e pulisce anche la KB Chat** (`knowledge_base/chat_kb_vectorstore/`): una riga sola con il totale e una conferma sola
+
+### Cambiato
+- **Le cartelle e i file nascosti non si indicizzano** (`rag/vault.py`: `is_hidden`, dentro `list_files`). Per cartelle e vault di ogni tipo, un file non entra se il suo nome, o il nome di una cartella del suo percorso dentro la sorgente, comincia con il punto. Conta il percorso relativo: una sorgente che sta dentro una cartella nascosta (`~/.config/appunti`) si indicizza lo stesso. La regola sta in un posto solo: la usano il conteggio del pannello, la stima del tempo, l'indicizzazione e «Aggiorna». Sui due vault su cui lavoro, con le esclusioni di serie: da 2.939 a 2.850 file (escono 82 file di `.claude/` e 7 di `.strumenti/`) e da 80 a 80
+- **Cambiare le cartelle escluse non fa rifare l'indice** (`rag/index_info.py`: `rebuild_reasons`; `rag/incremental.py`). Basta «🔄 Aggiorna»: i file usciti sono «tolti», quelli entrati sono «nuovi», gli altri restano come sono, con gli stessi chunk e gli stessi vettori. «Da rifare» resta per la dimensione dei chunk, la sovrapposizione, le estensioni, le sottocartelle e il modello degli embedding
+- **L'elenco registrato con l'indice è quello che vale, così com'è** (`exclusion_patterns`). Fino alla 1.18.1 le esclusioni di serie del tipo di vault si aggiungevano sempre a quelle date: una cartella che diventava un vault Obsidian (compariva `.obsidian/`) faceva risultare l'indice «da rifare», e una voce di serie non si poteva togliere. Ora quelle di serie servono a riempire il campo la prima volta, e valgono da sole solo quando chi indicizza non dà nessun elenco (una cartella di `wiki_sources.yaml`)
+- **La domanda «più della metà dei file non si trova più»** non scatta per i file usciti perché esclusi o nascosti: sul disco ci sono, non c'è un disco staccato da temere
+- Versione 1.19.0 (`config/constants.py`, `pyproject.toml`); il banner «✨ Novità» presenta le cartelle escluse
+
+### Corretto
+- **La KB Chat non lascia più cartelle sul disco** (`core/kb_chat_indexer.py`). Quando cambia il modello degli embedding la sua raccolta si toglie e si rifà: la cartella di quella vecchia restava in `knowledge_base/chat_kb_vectorstore/`, una a ogni cambio. Ora si cancella, con la regola della 1.18.1 (figlia diretta della cartella del vectorstore, nome a UUID, non un collegamento, non un segmento vivo nel database riletto in quel momento; se il database non si legge non si cancella niente). Se la cancellazione non riesce l'app va avanti e la cartella resta per «Libera spazio»
+- La regola non è copiata: sta in `rag/chroma_folders.py`, e la usano sia `rag/vector_store.py` sia la KB Chat
+
+### Limiti
+- **I nascosti non si possono rimettere.** Non c'è una casella per far entrare nell'indice una cartella o un file che comincia con il punto, e non è una voce dell'elenco delle esclusioni. Per indicizzare il contenuto di una cartella nascosta la si indica come sorgente a sé
+- **Niente caratteri jolly** nelle cartelle escluse, e si escludono cartelle, non file singoli. Un nome solo (`templates`) toglie tutte le cartelle con quel nome, a ogni livello
+- **Dopo «Salva» l'indice non cambia finché non premi «Aggiorna»**: nel frattempo le risposte usano ancora i file che usciranno. Lo stesso per i nascosti di un indice fatto prima: restano fino al primo «Aggiorna»
+- **Il conto dopo «Salva» legge i dati di tutti i chunk dell'indice**: su un indice da 50.000 chunk prende qualche secondo (3,3 s misurati nel giro 13 per la stessa lettura). Non l'ho misurato sull'indice grande in questo giro
+- **Indicizzare dal riquadro «sorgente nuova» una cartella che ha già un indice lo rifà per intero**, come prima: tiene le esclusioni registrate, ma ricalcola tutti i chunk. Per cambiare solo le esclusioni c'è «📂 Cartelle escluse»
+- **Le wiki non hanno il campo**: vale per cartelle e vault
+- Restano i limiti della 1.18.1: i file dell'indice tolto restano aperti fino al riavvio dell'app; Windows non è provato
+
+### Test
+- `tests/test_kb_exclusions.py` (27): i nascosti che non entrano (cartella, file, sorgente dentro una cartella nascosta), il campo che accetta e che rifiuta, aggiungere e togliere una cartella esclusa passando da «Aggiorna» (stessi id e stessi vettori per i chunk rimasti, nessun embedding calcolato), l'indice fatto prima con dentro i nascosti, «da rifare» che resta per chunk, estensioni, sottocartelle e modello, la ripresa di un'indicizzazione, il pannello nell'app (il campo nell'indice in uso, la sorgente nuova, la cartella con un indice che si riapre con le sue esclusioni)
+- `tests/test_kb_chat_folders.py` (7): tre cambi di modello di fila lasciano una cartella sola, la cartella viva e quello che non è una cartella a UUID non si toccano, il database che non si legge, la cancellazione che fallisce, la ricerca uguale prima e dopo la pulizia, «Libera spazio» nell'app con una riga sola
+- Adeguati tre test delle versioni di prima che descrivevano le esclusioni di serie sempre aggiunte (`test_vault_excludes.py`, `test_kb_incremental.py`)
+- La suite: 524 test, verdi con il limite di 1024 file aperti
+
+### Documentazione
+- Manuale (intestazione, Cap. 8.1, 9.1, 9.4, 14.1, 14.2, 14.4, 14.5, Appendice B), README (novità, l'albero dei file: i file di test sono 36)
+- `ROADMAP.md`: la 1.19.0, le versioni che mancavano in «Completate» (1.15.3, 1.15.4, 1.16.1, 1.16.2), «Architettura Attuale» rifatta dai file, la nota sulla v1.x corretta, «Ambiente ibrido, il seguito» al posto di «v1.16.x», la v2.0.0 senza data
+
+---
 ## [1.18.1] — 2026-12-07
 
 L'indice vecchio si toglie dal disco (giro 15), più i test e la ROADMAP del giro 14. Fino alla 1.18.0 ogni indice rifatto o cancellato lasciava sul disco la cartella dei suoi dati: ChromaDB lo toglie dal database, la cartella no. Nell'indice di prova c'erano 41 cartelle per un indice solo, 175 MB su 277. Ora la cartella dell'indice tolto si cancella, e quelle rimaste si tolgono con un pulsante

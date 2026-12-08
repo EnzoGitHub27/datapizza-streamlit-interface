@@ -1,6 +1,8 @@
 # ui/sidebar/knowledge_base.py
-# DeepAiUG v1.18.1 - Sidebar: il pannello della Knowledge Base
+# DeepAiUG v1.19.0 - Sidebar: il pannello della Knowledge Base
 # ============================================================================
+# 🆕 v1.19.0: «📂 Cartelle escluse» nell'indice in uso e in «Indicizza una
+#    sorgente nuova»; «🧹 Libera spazio» guarda anche la KB Chat.
 # 🆕 v1.18.0: «🔄 Aggiorna» ricalcola solo i file cambiati dell'indice scelto
 #    (cartelle e vault), e un'indicizzazione interrotta si può riprendere
 #    («▶️ Riprendi») o buttare via. Niente parte da solo.

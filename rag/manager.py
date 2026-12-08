@@ -1,5 +1,5 @@
 # rag/manager.py
-# DeepAiUG v1.18.1 - Knowledge Base Manager: un indice per sorgente, che si aggiorna
+# DeepAiUG v1.19.0 - Knowledge Base Manager: un indice per sorgente, che si aggiorna
 # ============================================================================
 
 import time
