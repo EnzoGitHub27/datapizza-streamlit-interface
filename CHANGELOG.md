@@ -26,6 +26,9 @@ I PDF senza testo si vedono, e la sorgente nuova aggiorna (giro 17). Un PDF fatt
 - **Un «Aggiorna» che non trova niente da fare registra l'elenco dei PDF, se è cambiato**: è l'unico dato che scrive in quel caso (la data dell'indice resta quella)
 - Versione 1.19.1 (`config/constants.py`, `pyproject.toml`); il banner «✨ Novità» presenta l'avviso dei PDF
 
+### Corretto
+- **Il riquadro «➕ Indicizza una sorgente nuova» si richiudeva mentre si scriveva il percorso** (`ui/sidebar/knowledge_base.py`; c'era dalla 1.17.0). Succedeva quando sopra il riquadro compariva o spariva qualcosa: l'esito di un «Aggiorna» o di un'indicizzazione che se ne va al primo gesto, la conferma di «Rifai» o di «Cancella», la riga dei PDF, le righe di un altro indice scelto dal menu. Streamlit riconosce un riquadro dal posto che occupa fra gli elementi del pannello, e quando il posto cambiava lo ridisegnava chiuso; quello che c'era scritto dentro restava. Ora tutto quello che sta sopra è in un contenitore solo e il riquadro è sempre allo stesso posto: aperto a mano, resta aperto mentre si scrive il percorso, si spuntano le caselle, si cambia tipo di sorgente o si muovono i cursori. Si richiude, come prima, dopo un'indicizzazione o un aggiornamento riusciti
+
 ### Limiti
 - **L'app non legge il testo dentro le immagini.** Segnala i PDF scansionati e non li legge: niente riconoscimento del testo (OCR) nell'app, e nessuna dipendenza nuova. Va fatto prima, con un altro programma. È fra i piani della ROADMAP
 - **L'avviso riguarda solo i PDF.** I file di testo vuoti restano fuori senza avviso, come prima. Con la casella `.pdf` non spuntata i PDF non si guardano
@@ -36,9 +39,10 @@ I PDF senza testo si vedono, e la sorgente nuova aggiorna (giro 17). Un PDF fatt
 - Restano i limiti della 1.19.0: i nascosti non si possono rimettere; i file dell'indice tolto restano aperti fino al riavvio dell'app; Windows non è provato
 
 ### Test
-- `tests/test_kb_pdf_and_refresh.py` (19), con i PDF di prova costruiti nel test (`tests/pdf_di_prova.py`: con il testo, di soli spazi, una scansione, uno rovinato): i tre tipi di PDF e i soli spazi, la cartella con i quattro file e la scansione sostituita, «.pdf» non spuntato, i file di testo vuoti, l'indice fatto prima senza il dato, le scansioni tolte, il riepilogo con i primi dieci nomi e «e altri N», il pannello nell'app; il pulsante della sorgente nuova con gli stessi parametri (nessun embedding, stessi id e stessi vettori), con una nota cambiata e una cartella esclusa in più, con i chunk diversi, la wiki, l'indice senza i dati registrati, un altro modello, l'indicizzazione a metà, l'indice in uso alla fine, la protezione dei file spariti
+- `tests/test_kb_pdf_and_refresh.py` (22), con i PDF di prova costruiti nel test (`tests/pdf_di_prova.py`: con il testo, di soli spazi, una scansione, uno rovinato): i tre tipi di PDF e i soli spazi, la cartella con i quattro file e la scansione sostituita, «.pdf» non spuntato, i file di testo vuoti, l'indice fatto prima senza il dato, le scansioni tolte, il riepilogo con i primi dieci nomi e «e altri N», il pannello nell'app; il pulsante della sorgente nuova con gli stessi parametri (nessun embedding, stessi id e stessi vettori), con una nota cambiata e una cartella esclusa in più, con i chunk diversi, la wiki, l'indice senza i dati registrati, un altro modello, l'indicizzazione a metà, l'indice in uso alla fine, la protezione dei file spariti; la riga dei PDF che sparisce al primo «Aggiorna», un «Aggiorna» fermato da un errore, il riquadro della sorgente nuova che non cambia posto
 - Adeguato un test della 1.16.3 che aspettava la riga di prima («verrà rifatto con chunk…»)
-- La suite: 543 test, verdi con il limite di 1024 file aperti
+- In tre test del pannello («Libera spazio», la conferma dei file spariti) un giro in più della pagina prima di guardare che cosa non c'è più: lo strumento dei test somma il giro interrotto e quello nuovo, il browser no
+- La suite: 546 test, verdi con il limite di 1024 file aperti
 
 ### Documentazione
 - Manuale (intestazione, Cap. 9.1, 14.2, 14.3, 14.4, 14.5), README (novità, una riga sui file nascosti negli indici vecchi, i file di test sono 37)

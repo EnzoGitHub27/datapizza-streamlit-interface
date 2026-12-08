@@ -515,7 +515,8 @@ def test_nell_app_il_pulsante_della_sorgente_nuova_aggiorna_o_rifa(monkeypatch, 
 
 
 # ============================================================================
-# Dopo le prove a mano: la riga dei PDF dice subito l'elenco di adesso
+# Dopo le prove a mano: la riga dei PDF dice subito l'elenco di adesso, e il
+# riquadro «Indicizza una sorgente nuova» non cambia posto
 # ============================================================================
 
 def test_nell_app_tolto_l_ultimo_pdf_la_riga_sparisce_al_primo_aggiorna(monkeypatch, tmp_path):
@@ -536,7 +537,6 @@ def test_nell_app_tolto_l_ultimo_pdf_la_riga_sparisce_al_primo_aggiorna(monkeypa
     assert any("Niente da aggiornare: 1 file invariato" in s.value for s in at.sidebar.success)
     assert not any(k in _info() for k in index_info.PDF_FIELDS)
 
-
 def test_nell_app_un_aggiorna_fermato_da_un_errore_lo_dice_con_le_righe_di_adesso(monkeypatch, tmp_path):
     folder = tmp_path / "Cartella_Prova"
     _note(folder, "nota.md")
@@ -555,3 +555,104 @@ def test_nell_app_un_aggiorna_fermato_da_un_errore_lo_dice_con_le_righe_di_adess
     # l'errore si legge, e sotto le statistiche c'è già la riga dell'aggiornamento a metà
     assert any("interrotto da un errore (disco pieno)" in e.value for e in at.sidebar.error)
     assert "L'ultimo aggiornamento è rimasto a metà" in _sidebar_text(at)
+
+
+def _place_of(block, label, path=()):
+    """Dove sta, nell'albero della pagina, il riquadro con questa etichetta: gli indici dalla radice."""
+    for position, child in block.children.items():
+        if getattr(child, "label", None) == label and getattr(child, "type", "") == "expander":
+            return path + (position,)
+        if getattr(child, "children", None):
+            found = _place_of(child, label, path + (position,))
+            if found:
+                return found
+    return None
+
+
+def test_nell_app_il_riquadro_della_sorgente_nuova_non_cambia_posto(monkeypatch, tmp_path):
+    """
+    Streamlit riconosce un riquadro dal posto che occupa: se il posto cambia lo
+    ridisegna chiuso, anche se era stato aperto a mano. Sopra il riquadro gli
+    elementi vanno e vengono; il suo posto deve restare quello, e cambiare solo
+    dopo un lavoro riuscito (è così che si richiude).
+    """
+    from ui.sidebar.knowledge_base import KB_NEW_SOURCE_TURN_KEY, NEW_SOURCE_LABEL
+
+    folder = tmp_path / "Cartella_Prova"
+    _note(folder, "nota.md")
+    pdf_rovinato(folder / "verbale_rovinato.pdf")
+    _index(folder, extensions=WITH_PDF)
+    other = tmp_path / "Altra"
+    _note(other, "nota.md")
+    _index(other)
+    _restart()
+    monkeypatch.setattr("ui.sidebar.knowledge_base.load_wiki_config", lambda: None)
+    at, _ = _app(monkeypatch, tmp_path, use_knowledge_base=True)
+
+    def place():
+        assert not at.exception, at.exception
+        found = _place_of(at.sidebar, NEW_SOURCE_LABEL)
+        assert found, "il riquadro non c'è"
+        return found
+
+    def press(key):
+        next(b for b in at.sidebar.button if b.key == key).click().run()
+
+    start = place()
+    assert KB_NEW_SOURCE_TURN_KEY not in at.session_state
+
+    # sopra compare e sparisce la conferma di «Rifai»
+    press("kb_index_rebuild")
+    assert any("Rifaccio l'indice" in w.value for w in at.sidebar.warning)
+    assert place() == start
+    press("kb_index_rebuild_no")
+    assert place() == start
+
+    # si sceglie l'altro indice: sopra cambiano le righe (uno ha la riga dei PDF, l'altro no)
+    menu = next(s for s in at.sidebar.selectbox if s.label == "Indice in uso")
+    with_pdf = len(_pdf_box(at))
+    names = [e["name"] for e in at.session_state["kb_manager"].list_indexes()]
+    menu.set_value(next(n for n in names if n != menu.value)).run()
+    assert len(_pdf_box(at)) != with_pdf
+    assert place() == start
+
+    # si cambia tipo di sorgente, si scrive il percorso, si spunta una casella, si muove un cursore
+    source = next(s for s in at.sidebar.selectbox if s.label == "Tipo sorgente")
+    source.set_value(next(o for o in source.options if "Obsidian" in o)).run()
+    assert place() == start
+    source = next(s for s in at.sidebar.selectbox if s.label == "Tipo sorgente")
+    source.set_value(next(o for o in source.options if "Cartella Locale" in o)).run()
+    assert place() == start
+    next(t for t in at.sidebar.text_input if t.label == "Percorso cartella").set_value(str(tmp_path)).run()
+    assert place() == start
+    next(c for c in at.sidebar.checkbox if c.label == ".pdf").set_value(True).run()
+    assert place() == start
+    next(s for s in at.sidebar.slider if s.label == "Dimensione chunk (caratteri)").set_value(800).run()
+    assert place() == start
+    assert KB_NEW_SOURCE_TURN_KEY not in at.session_state
+
+    # un aggiornamento riuscito lo richiude: passa all'altro posto, e ci resta
+    # quando l'esito, al giro dopo, sparisce da sopra. (L'indice senza PDF:
+    # «Niente da aggiornare» si scrive sul posto, e quello che è scritto nel
+    # riquadro resta com'è.)
+    menu = next(s for s in at.sidebar.selectbox if s.label == "Indice in uso")
+    menu.set_value(next(e["name"] for e in at.session_state["kb_manager"].list_indexes()
+                        if index_info.entry_name(e) == "Altra")).run()
+    assert place() == start
+    press("kb_index_update")
+    assert any("Niente da aggiornare" in s.value for s in at.sidebar.success)
+    after = place()
+    assert after != start and at.session_state[KB_NEW_SOURCE_TURN_KEY] == 1
+    at.run()
+    assert not any("Niente da aggiornare" in s.value for s in at.sidebar.success)
+    assert place() == after
+    assert next(t for t in at.sidebar.text_input if t.label == "Percorso cartella").value == str(tmp_path)
+
+    # e un'indicizzazione riuscita dal riquadro lo riporta al primo
+    new = tmp_path / "Nuova"
+    _note(new, "nota.md")
+    next(t for t in at.sidebar.text_input if t.label == "Percorso cartella").set_value(str(new)).run()
+    assert place() == after
+    _button(at, "🔄 Indicizza Documenti").click().run()
+    assert "Indicizzazione completata" in _sidebar_text(at)
+    assert place() == start and at.session_state[KB_NEW_SOURCE_TURN_KEY] == 2

@@ -380,6 +380,10 @@ def test_nell_app_la_riga_compare_solo_se_serve_e_pulisce_solo_dopo_la_conferma(
     assert "Cancellare dal disco 2 cartelle di indici vecchi, 6,0 MB?" in _sidebar_text(at)
     # «Annulla» lascia tutto
     _button(at, "❌ Annulla").click().run()
+    # (AppTest somma il giro interrotto da st.rerun e quello nuovo, e in un contenitore
+    # tiene quello che il giro interrotto aveva disegnato in più; il browser lo toglie.
+    # Un giro pulito dà la pagina com'è.)
+    at.run()
     assert all(f.is_dir() for f in old) and _button(at, "✅ Libera spazio") is None
 
     _button(at, "🧹 Libera spazio").click().run()
@@ -388,8 +392,9 @@ def test_nell_app_la_riga_compare_solo_se_serve_e_pulisce_solo_dopo_la_conferma(
     assert not any(f.exists() for f in old)
     side = _sidebar_text(at)
     assert "🧹 Spazio liberato: tolte 2 cartelle di indici vecchi, 6,0 MB." in side
-    assert _button(at, "🧹 Libera spazio") is None, "non c'è più niente da pulire"
     assert _folders(indexed) == kept and "Sorgente: **Vault_Finto**" in side
+    at.run()  # un giro pulito, come sopra
+    assert _button(at, "🧹 Libera spazio") is None, "non c'è più niente da pulire"
 
 
 # ============================================================================

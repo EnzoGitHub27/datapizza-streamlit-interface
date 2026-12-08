@@ -77,6 +77,9 @@ KB_INDEX_WARN_KEY = "kb_index_warn"
 # v1.19.1 — un lavoro finito con un errore: si dice al giro dopo, in cima, così
 # le statistiche e le righe sotto sono quelle dell'indice com'è rimasto
 KB_INDEX_FAIL_KEY = "kb_index_fail"
+# v1.19.1 — quante volte «Indicizza una sorgente nuova» è stato richiuso da un
+# lavoro riuscito (vedi _close_new_source)
+KB_NEW_SOURCE_TURN_KEY = "kb_new_source_turn"
 # v1.17.0 — il menu «Indice in uso», l'azione in attesa di conferma (rifare o
 # cancellare), e la sorgente da proporre in «Indicizza una sorgente nuova»
 # quando si apre una conversazione salvata
@@ -212,6 +215,15 @@ def _preselect_index(options: list, routing: dict) -> int:
 # Container di modulo — settato da render_knowledge_base_config()
 _container = None
 
+
+def _close_new_source() -> None:
+    """
+    v1.19.1 — Dopo un'indicizzazione o un aggiornamento riusciti il riquadro
+    «Indicizza una sorgente nuova» si richiude. Streamlit 1.53 non lascia
+    chiudere un riquadro dal codice: al giro dopo lo si disegna nell'altro dei
+    suoi due posti, e un riquadro in un posto nuovo nasce chiuso.
+    """
+    st.session_state[KB_NEW_SOURCE_TURN_KEY] = st.session_state.get(KB_NEW_SOURCE_TURN_KEY, 0) + 1
 
 
 # ----------------------------------------------------------------------------
@@ -353,50 +365,68 @@ def render_knowledge_base_config(connection_type: str, base_url: str = "", conta
     else:
         _container.success("🔒 Privacy reale - dati e chat restano nella tua rete")
 
-    # v1.16.3 — l'esito dell'ultima indicizzazione, e l'avviso lasciato
-    # dall'apertura di una conversazione la cui cartella non ha un indice
-    done = st.session_state.pop(KB_INDEX_DONE_KEY, None)
-    if done:
-        _container.success(done)
-    fail = st.session_state.pop(KB_INDEX_FAIL_KEY, None)
-    if fail:
-        _container.error(fail)
-    warn = st.session_state.pop(KB_INDEX_WARN_KEY, None)
-    if warn:
-        _container.warning(warn)
-    notice = st.session_state.get(KB_CONVERSATION_NOTICE_KEY)
-    if notice:
-        _container.warning(notice)
-
     panel = _container
     kb_manager: KnowledgeBaseManager = st.session_state.get("kb_manager")
+    notice = st.session_state.get(KB_CONVERSATION_NOTICE_KEY)
 
-    # ========== b) c) L'INDICE IN USO ==========
-    # v1.17.0 — gli indici già fatti, in un menu: si sceglie e si interroga
-    # subito, senza riscrivere il percorso
-    entry = kb_manager.active_index() if kb_manager else None
-    entries = kb_manager.list_indexes() if kb_manager else []
-    changed = getattr(kb_manager.vector_store, "index_changed", None) if kb_manager else None
-    if changed:
-        # un'altra scheda del browser ha rifatto o cancellato l'indice in uso
-        kb_manager.vector_store.index_changed = None
-        _container.info(changed)
-    # v1.18.0 — un'indicizzazione rimasta a metà: «Riprendi» o «Butta via»
-    if kb_manager:
-        _render_interrupted(kb_manager, entries)
-    entry = _render_index_menu(kb_manager, entries, entry)
-    # v1.18.1 — le cartelle di indici vecchi rimaste sul disco
-    if kb_manager:
-        _render_old_folders(kb_manager)
+    # v1.19.1 — tutto quello che sta sopra «Indicizza una sorgente nuova» va in
+    # un contenitore solo. Lì dentro gli elementi vanno e vengono (un esito, la
+    # riga dei PDF, una conferma), e Streamlit riconosce un riquadro dal posto
+    # che occupa: quando il posto cambiava lo prendeva per uno nuovo e lo
+    # ridisegnava chiuso, mentre si scriveva il percorso (dalla 1.17.0).
+    # Così il riquadro è sempre allo stesso posto, e aperto a mano resta aperto.
+    _container = panel.container()
+    try:
+        # v1.16.3 — l'esito dell'ultima indicizzazione, e l'avviso lasciato
+        # dall'apertura di una conversazione la cui cartella non ha un indice
+        done = st.session_state.pop(KB_INDEX_DONE_KEY, None)
+        if done:
+            _container.success(done)
+        fail = st.session_state.pop(KB_INDEX_FAIL_KEY, None)
+        if fail:
+            _container.error(fail)
+        warn = st.session_state.pop(KB_INDEX_WARN_KEY, None)
+        if warn:
+            _container.warning(warn)
+        if notice:
+            _container.warning(notice)
+
+        # ========== b) c) L'INDICE IN USO ==========
+        # v1.17.0 — gli indici già fatti, in un menu: si sceglie e si interroga
+        # subito, senza riscrivere il percorso
+        entry = kb_manager.active_index() if kb_manager else None
+        entries = kb_manager.list_indexes() if kb_manager else []
+        changed = getattr(kb_manager.vector_store, "index_changed", None) if kb_manager else None
+        if changed:
+            # un'altra scheda del browser ha rifatto o cancellato l'indice in uso
+            kb_manager.vector_store.index_changed = None
+            _container.info(changed)
+        # v1.18.0 — un'indicizzazione rimasta a metà: «Riprendi» o «Butta via»
+        if kb_manager:
+            _render_interrupted(kb_manager, entries)
+        entry = _render_index_menu(kb_manager, entries, entry)
+        # v1.18.1 — le cartelle di indici vecchi rimaste sul disco
+        if kb_manager:
+            _render_old_folders(kb_manager)
+    finally:
+        _container = panel
 
     # ========== d) UNA SORGENTE NUOVA ==========
     # Chiuso se c'è almeno un indice, aperto se non ce n'è nessuno (o se una
-    # conversazione appena aperta chiede una cartella che non ha un indice)
-    _container = panel.expander(NEW_SOURCE_LABEL, expanded=not entries or bool(notice))
+    # conversazione appena aperta chiede una cartella che non ha un indice).
+    # Due posti, uno occupato dal riquadro e l'altro da un segnaposto vuoto: si
+    # scambiano per richiuderlo dopo un lavoro riuscito (vedi _close_new_source).
+    places = panel.container()
+    second = st.session_state.get(KB_NEW_SOURCE_TURN_KEY, 0) % 2 == 1
+    if second:
+        places.empty()
+    _container = places.expander(NEW_SOURCE_LABEL, expanded=not entries or bool(notice))
     try:
         _render_new_source()
     finally:
         _container = panel
+    if not second:
+        places.empty()
 
     if entries:
         _render_rag_params()
@@ -614,6 +644,7 @@ def _resume(kb_manager, item: dict):
         )
         st.session_state[KB_INDEX_WARN_KEY] = index_info.pdf_notice(stats.get("index"))
         st.session_state.pop(KB_CONVERSATION_NOTICE_KEY, None)
+        _close_new_source()
         st.rerun()
     progress_bar.empty()
     plan_slot.empty()
@@ -662,11 +693,13 @@ def _update(kb_manager, entry: dict, confirm_missing: bool = False):
     if status == "done" or (status == "nothing" and (result.get("pdf_notice") or result.get("pdf_changed"))):
         st.session_state[KB_INDEX_DONE_KEY] = message
         st.session_state[KB_INDEX_WARN_KEY] = result.get("pdf_notice")
+        _close_new_source()
         st.rerun()
     progress_bar.empty()
     plan_slot.empty()
     if status == "nothing":
         # sopra non è cambiato niente: l'esito si scrive qui, senza ripartire
+        _close_new_source()
         _container.success(message)
     elif status == "rebuild":
         # non parte: si dice perché e si propone «Rifai», con la stima
@@ -1453,6 +1486,7 @@ def _refresh_source(kb_manager, adapter) -> bool:
                 message += f" (controllo fatto in {index_info.format_seconds(result.get('seconds', 0))})"
             st.session_state[KB_INDEX_DONE_KEY] = message
             st.session_state[KB_INDEX_WARN_KEY] = result.get("pdf_notice")
+        _close_new_source()
         st.rerun()
     if status == "error":
         # può essersi fermato a metà: si riparte, come per «Aggiorna»
@@ -1536,6 +1570,7 @@ def _sync_source(source_type: str, config: dict, refresh: bool = False):
         st.session_state.pop(KB_CONVERSATION_NOTICE_KEY, None)
         st.session_state.pop(KB_SOURCE_PRESELECT_KEY, None)
         st.session_state.pop(KB_EXCLUSIONS_NOTE_KEY, None)
+        _close_new_source()
         # v1.17.0 — l'indice appena fatto è quello in uso: il menu e lo stato
         # del vault lo seguono al giro dopo
         st.rerun()
