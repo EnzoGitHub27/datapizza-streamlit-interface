@@ -1,5 +1,5 @@
 # rag/index_info.py
-# DeepAiUG v1.18.1 - Che cosa c'è negli indici della Knowledge Base
+# DeepAiUG v1.19.1 - Che cosa c'è negli indici della Knowledge Base
 # ============================================================================
 # v1.17.0 — ogni sorgente ha il suo indice, cioè la sua raccolta in ChromaDB,
 # con un nome stabile ricavato dal tipo e da una chiave della sorgente. Il

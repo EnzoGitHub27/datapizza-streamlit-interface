@@ -9,6 +9,42 @@ e il progetto aderisce a [Semantic Versioning](https://semver.org/lang/it/).
 ## [Unreleased]
 
 ---
+## [1.19.1] — 2026-12-08
+
+I PDF senza testo si vedono, e la sorgente nuova aggiorna (giro 17). Un PDF fatto di sole immagini, come una scansione, dà zero caratteri: non entrava nell'indice e l'app non lo diceva, nel pannello c'era solo un documento in meno. E il pulsante di «Indicizza una sorgente nuova», su una cartella che aveva già un indice, lo rifaceva sempre per intero: sul vault su cui lavoro sono due ore.
+
+> **Gli indici che hai restano come sono: non c'è niente da rifare.** Un indice fatto prima si apre come prima; se nella sua cartella ci sono PDF senza testo, la riga che lo dice compare al primo «🔄 Aggiorna».
+
+### Aggiunto
+- **L'avviso per i PDF senza testo e per quelli non letti** (`rag/adapters/local_folder.py`: `_read_pdf`; `rag/incremental.py`; `rag/index_info.py`: `pdf_notice`, `pdf_counts_text`). L'app distingue «senza testo» (il PDF si apre e ha pagine, ma il testo estratto è vuoto o di soli spazi) da «non letto» (`pypdf` dà errore: rovinato, protetto, senza pagine). L'esito di un'indicizzazione e quello di «Aggiorna» lo dicono, con i primi dieci nomi e poi «e altri N»: «⚠️ 1 PDF senza testo, non indicizzato: verbale_4471_scansione.pdf. L'app non legge il testo dentro le immagini: per farli entrare vanno passati prima da un programma di riconoscimento del testo (OCR). 1 PDF non letto (rovinato o protetto): verbale_4472_rovinato.pdf.»
+- **La riga resta in vista sotto le statistiche dell'indice** (`ui/sidebar/knowledge_base.py`): «⚠️ 2 PDF senza testo, non indicizzati · 1 PDF non letto», che si apre sui nomi e su che cosa fare. Numero e nomi si registrano con i dati dell'indice e si aggiornano a ogni «Aggiorna»; se i PDF spariscono, o vengono rifatti con il testo, la riga sparisce
+- **La riga prima del pulsante, in «Indicizza una sorgente nuova», dice che cosa succederà** a un indice che c'è già: «verrà aggiornato, solo i file cambiati», oppure «verrà rifatto, perché è cambiato: la dimensione dei chunk (era 1200, ora 800). Stima: circa 588 chunk, ~1 min.»
+
+### Cambiato
+- **Il pulsante della sorgente nuova, su una cartella che ha già un indice, lo aggiorna** (`rag/manager.py`: `new_source_plan`, `refresh_source`; `rag/index_info.py`: `new_source_plan`). Se dimensione dei chunk, sovrapposizione, estensioni, sottocartelle e modello degli embedding sono quelli dell'indice che c'è (gli stessi confronti di «Aggiorna»), fa quello che fa «Aggiorna»: solo i file nuovi, cambiati e tolti, con lo stesso riepilogo e le stesse protezioni (la cartella che non si vede, più della metà dei file sparita). Le cartelle escluse scritte nel campo, se diverse da quelle registrate, si salvano e ci pensa l'aggiornamento. Alla fine quell'indice è l'indice in uso. Sulla copia di un vault di 80 note: meno di un secondo e nessun embedding, contro 51 secondi per rifarlo. Se una di quelle cose è diversa rifà tutto, come prima. Non cambiano le wiki, un indice costruito prima della 1.17.0, un'indicizzazione rimasta a metà (il pulsante riparte da capo, «Riprendi» continua) e «♻️ Rifai», che rifà sempre
+- **Un PDF di soli spazi è «senza testo»**, come già per i PDF allegati a un messaggio: prima passava come documento senza chunk e veniva contato fra i documenti
+- **Un «Aggiorna» che non trova niente da fare registra l'elenco dei PDF, se è cambiato**: è l'unico dato che scrive in quel caso (la data dell'indice resta quella)
+- Versione 1.19.1 (`config/constants.py`, `pyproject.toml`); il banner «✨ Novità» presenta l'avviso dei PDF
+
+### Limiti
+- **L'app non legge il testo dentro le immagini.** Segnala i PDF scansionati e non li legge: niente riconoscimento del testo (OCR) nell'app, e nessuna dipendenza nuova. Va fatto prima, con un altro programma. È fra i piani della ROADMAP
+- **L'avviso riguarda solo i PDF.** I file di testo vuoti restano fuori senza avviso, come prima. Con la casella `.pdf` non spuntata i PDF non si guardano
+- **Un PDF senza testo viene riaperto a ogni «Aggiorna»**: nell'indice non c'è, e l'app non si ricorda di averlo già letto. Misurato sul mio portatile: con 50 scansioni da una pagina (A4 a 200 dpi, 273 KB l'una) un «Aggiorna» senza niente di cambiato prende 0,12 secondi contro 0,05 senza, cioè 0,07 secondi in più. Con migliaia di scansioni o con PDF di molte pagine non l'ho misurato
+- **Dei PDF non indicizzati si registrano al massimo 100 nomi** per tipo; il numero è quello vero
+- **Niente caratteri jolly né file singoli nelle cartelle escluse**, come nella 1.19.0
+- **I file nascosti restano in un indice fatto prima della 1.19.0 fino al primo «Aggiorna»**, che li toglie e lo dice nel riepilogo: nel pannello non c'è un avviso per questo
+- Restano i limiti della 1.19.0: i nascosti non si possono rimettere; i file dell'indice tolto restano aperti fino al riavvio dell'app; Windows non è provato
+
+### Test
+- `tests/test_kb_pdf_and_refresh.py` (19), con i PDF di prova costruiti nel test (`tests/pdf_di_prova.py`: con il testo, di soli spazi, una scansione, uno rovinato): i tre tipi di PDF e i soli spazi, la cartella con i quattro file e la scansione sostituita, «.pdf» non spuntato, i file di testo vuoti, l'indice fatto prima senza il dato, le scansioni tolte, il riepilogo con i primi dieci nomi e «e altri N», il pannello nell'app; il pulsante della sorgente nuova con gli stessi parametri (nessun embedding, stessi id e stessi vettori), con una nota cambiata e una cartella esclusa in più, con i chunk diversi, la wiki, l'indice senza i dati registrati, un altro modello, l'indicizzazione a metà, l'indice in uso alla fine, la protezione dei file spariti
+- Adeguato un test della 1.16.3 che aspettava la riga di prima («verrà rifatto con chunk…»)
+- La suite: 543 test, verdi con il limite di 1024 file aperti
+
+### Documentazione
+- Manuale (intestazione, Cap. 9.1, 14.2, 14.3, 14.4, 14.5), README (novità, una riga sui file nascosti negli indici vecchi, i file di test sono 37)
+- `ROADMAP.md`: la 1.19.1; nella tabella delle dipendenze `pypdf` al posto di `PyPDF2`, più `sentence-transformers` e `pytest`; fra le cose pianificate, senza versione né data: più indici insieme, «Aggiorna» per le wiki, Windows da provare, il riconoscimento del testo per i PDF scansionati
+
+---
 ## [1.19.0] — 2026-12-08
 
 Le cartelle escluse, dal pannello (giro 16). Nell'indice di un vault finivano anche le cartelle nascoste (`.claude/`, `.strumenti/`: 89 file su 2.939 nel vault su cui lavoro), e per togliere una cartella che non c'entra (`_demo/`, `Excalidraw/`) non c'era un posto dove scriverlo: bisognava cambiare a mano i dati dell'indice. Ora i nascosti restano fuori, le cartelle escluse si scrivono nel pannello, e cambiarle non fa rifare l'indice.

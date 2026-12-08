@@ -1,5 +1,5 @@
 # ui/sidebar/knowledge_base.py
-# DeepAiUG v1.19.0 - Sidebar: il pannello della Knowledge Base
+# DeepAiUG v1.19.1 - Sidebar: il pannello della Knowledge Base
 # ============================================================================
 # 🆕 v1.19.1: i PDF senza testo e quelli non letti si vedono (nell'esito e sotto
 #    le statistiche); il pulsante di «Indicizza una sorgente nuova», su una
