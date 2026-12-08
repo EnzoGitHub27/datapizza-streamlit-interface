@@ -6,7 +6,7 @@
 > *"Non semplifica il pensare, ma lo allena."*
 > — Carmelo Quartarone, Innovation Senior Developer @ Cloudia Research
 
-[![Version](https://img.shields.io/badge/version-1.18.1-blue.svg)](https://github.com/EnzoGitHub27/datapizza-streamlit-interface/releases/tag/v1.18.1)
+[![Version](https://img.shields.io/badge/version-1.19.0-blue.svg)](https://github.com/EnzoGitHub27/datapizza-streamlit-interface/releases/tag/v1.19.0)
 [![Python](https://img.shields.io/badge/python-3.10+-green.svg)](https://python.org)
 [![Streamlit](https://img.shields.io/badge/streamlit-1.53-red.svg)](https://streamlit.io)
 [![License](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
@@ -64,6 +64,14 @@ Dalla 1.16.0 c'è un **ambiente ibrido**, **opzionale e spento per default**: pr
 - ♻️ **Architettura modulare** - Codice organizzato in packages
 
 ---
+
+### 📂 Novità v1.19.0 — Le cartelle escluse, dal pannello
+
+Le cartelle e i file che cominciano con il punto (`.claude/`, `.obsidian/`, `.nascosto.md`) non entrano più nell'indice; le **cartelle escluse** si vedono e si cambiano dal pannello «📚 Knowledge Base» («📂 Cartelle escluse», una per riga, con «💾 Salva»), e cambiarle non fa rifare l'indice: basta «🔄 Aggiorna». La KB Chat non lascia più cartelle sul disco quando cambia il modello degli embedding, e «🧹 Libera spazio» guarda anche le sue.
+
+> **Gli indici che hai restano come sono.** Se dentro c'erano file di cartelle nascoste, il primo «🔄 Aggiorna» li toglie e lo dice: «3 tolti (3 perché ora esclusi o nascosti)». Niente da rifare.
+
+Limiti: i nascosti non si possono rimettere, e nelle cartelle escluse non ci sono i caratteri jolly. Dettagli nel CHANGELOG `[1.19.0]` e nel manuale (Cap. 9.1, 14.2, 14.4 e 14.5).
 
 ### 🧹 Novità v1.18.1 — L'indice vecchio si toglie dal disco
 
@@ -415,7 +423,7 @@ Sistema completo per proteggere i tuoi documenti sensibili:
 
 ---
 
-## 🏗️ Architettura v1.18.1
+## 🏗️ Architettura v1.19.0
 
 ```
 datapizza-streamlit-interface/
@@ -457,11 +465,12 @@ datapizza-streamlit-interface/
 │   ├── models.py             # Document, Chunk
 │   ├── chunker.py            # TextChunker intelligente
 │   ├── vector_store.py       # ChromaDB + fallback; v1.17.0: un indice per sorgente; v1.18.1: le cartelle degli indici tolti
+│   ├── chroma_folders.py     # v1.19.0: la regola per cancellare le cartelle degli indici tolti (KB e KB Chat)
 │   ├── index_info.py         # v1.16.3: i dati dell'indice; v1.17.0: i nomi delle raccolte, il menu
 │   ├── manager.py            # KnowledgeBaseManager; v1.18.0: update_index, resume_index
 │   ├── incremental.py        # v1.18.0: solo i file cambiati, la scrittura a gruppi, la ripresa
 │   ├── embeddings.py         # v1.15.0: embedding multilingua e5, scelta del device
-│   ├── vault.py              # F3: detect, scan, parse canvas
+│   ├── vault.py              # F3: detect, scan, parse canvas; v1.19.0: i nascosti, le cartelle escluse
 │   └── adapters/             # Sorgenti dati
 │       ├── base.py           # Classe base degli adapter
 │       ├── local_folder.py   # File locali
@@ -479,7 +488,7 @@ datapizza-streamlit-interface/
 │
 ├── tests/                    # 📁 Test suite (pytest, servizi simulati)
 │   ├── conftest.py, fakes_http.py
-│   └── test_*.py             # 34 file: KB Chat, persistenza, egress, rizzo-pii, Annona, chat…
+│   └── test_*.py             # 36 file: KB Chat, persistenza, egress, rizzo-pii, Annona, chat…
 │
 ├── docs/                     # 📁 Documentazione
 │   ├── SPEC_v1.16.0_hybrid.md     # SPEC dell'ambiente ibrido

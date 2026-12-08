@@ -21,6 +21,7 @@ from core.persistence import (
     list_saved_conversations,
     load_conversation,
 )
+from rag import chroma_folders
 from rag.embeddings import (
     get_embedding_function,
     get_embeddings_helper,
@@ -85,7 +86,7 @@ def _get_chroma_collection(need_embeddings: bool = True):
                     f"⚠️ Embedding model chat-KB cambiato ({legacy_label} → {active_tag}). "
                     f"Reset collection — re-indicizzazione richiesta."
                 )
-                client.delete_collection(CHAT_KB_COLLECTION)
+                _delete_collection_and_folder(client)
         except Exception:
             pass  # collection non esistente, ok
 
@@ -107,6 +108,58 @@ def _get_chroma_collection(need_embeddings: bool = True):
     except Exception as e:
         print(f"⚠️ Errore inizializzazione ChromaDB chat-KB: {e}")
         return None, None
+
+
+def _delete_collection_and_folder(client) -> List[str]:
+    """
+    v1.19.0 — Toglie la raccolta della KB Chat e, dal disco, la cartella del
+    suo indice: fino alla 1.18.1 la cartella restava (una a ogni cambio del
+    modello degli embedding). La regola è quella di rag/chroma_folders.py:
+    figlia diretta di chat_kb_vectorstore, nome a UUID, non un collegamento,
+    non un segmento vivo nel database riletto dopo aver tolto la raccolta; se
+    il database non si legge non si cancella niente. Se la cancellazione
+    fallisce si va avanti: la cartella resta per «Libera spazio».
+    Torna i nomi delle cartelle tolte.
+    """
+    folders = []
+    try:
+        folders = chroma_folders.segment_ids(CHAT_KB_PERSIST_PATH, CHAT_KB_COLLECTION)
+    except Exception as e:  # noqa: BLE001 - senza i nomi la cartella resta, e basta
+        print(f"⚠️ Cartella della KB Chat non trovata nel database: {e}")
+    client.delete_collection(CHAT_KB_COLLECTION)
+    try:
+        return chroma_folders.remove_folders(
+            CHAT_KB_PERSIST_PATH, folders, chroma_folders.live_segment_ids(CHAT_KB_PERSIST_PATH)
+        )
+    except Exception as e:  # noqa: BLE001 - l'app non si rompe per una cartella
+        print(f"⚠️ Cartella della KB Chat tolta non cancellata (resta per «Libera spazio»): {e}")
+        return []
+
+
+def chat_kb_orphan_folders() -> Dict[str, Any]:
+    """
+    v1.19.0 — Le cartelle di indici vecchi rimaste in chat_kb_vectorstore:
+    {"count", "bytes", "names"}. Solo lettura: non apre ChromaDB e non crea
+    la cartella se non c'è.
+    """
+    if not (Path(CHAT_KB_PERSIST_PATH) / "chroma.sqlite3").is_file():
+        return chroma_folders.empty_orphans()
+    return chroma_folders.find_orphans(
+        CHAT_KB_PERSIST_PATH, chroma_folders.live_segment_ids(CHAT_KB_PERSIST_PATH)
+    )
+
+
+def remove_chat_kb_orphan_folders() -> Dict[str, int]:
+    """
+    v1.19.0 — «Libera spazio» per la KB Chat: cancella le cartelle di
+    chat_kb_orphan_folders(). Mai da sola: la chiama il pulsante, dopo la
+    conferma. Torna {"count", "bytes", "failed"}.
+    """
+    if not (Path(CHAT_KB_PERSIST_PATH) / "chroma.sqlite3").is_file():
+        return {"count": 0, "bytes": 0, "failed": 0}
+    return chroma_folders.remove_orphans(
+        CHAT_KB_PERSIST_PATH, lambda: chroma_folders.live_segment_ids(CHAT_KB_PERSIST_PATH)
+    )
 
 
 def _serialize_chat_messages(messages: List[Dict[str, Any]]) -> str:

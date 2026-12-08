@@ -36,7 +36,10 @@ class LocalFolderAdapter(WikiAdapter):
         self.recursive = config.get("recursive", True) if config else True
         # v1.16.1 — le esclusioni dei vault (.obsidian/, templates/, .trash/,
         # logseq/bak/...) valgono anche qui, non solo nel conteggio del pannello
-        self.exclude_patterns = list(config.get("exclude_patterns", []) or []) if config else []
+        # v1.19.0 — un elenco dato (anche vuoto) è l'elenco che vale, così
+        # com'è; None vuol dire «quelle di serie del tipo di vault riconosciuto»
+        given = config.get("exclude_patterns") if config else None
+        self.exclude_patterns = None if given is None else list(given)
     
     def connect(self) -> bool:
         """
@@ -78,7 +81,7 @@ class LocalFolderAdapter(WikiAdapter):
     # ------------------------------------------------------------------
 
     def list_paths(self) -> List[Path]:
-        """I file da indicizzare (estensioni giuste, tolte le cartelle escluse), in ordine."""
+        """I file da indicizzare (estensioni giuste, tolti i nascosti e le cartelle escluse), in ordine."""
         from rag.vault import exclusion_patterns, list_files
 
         return list_files(
@@ -264,5 +267,5 @@ class LocalFolderAdapter(WikiAdapter):
         stats["folder_path"] = self.folder_path
         stats["extensions"] = self.extensions
         stats["recursive"] = self.recursive
-        stats["exclude_patterns"] = self.exclude_patterns
+        stats["exclude_patterns"] = self.exclude_patterns or []
         return stats
