@@ -9,6 +9,10 @@ from typing import Dict, Any, List, Optional
 from .base import WikiAdapter
 from ..models import Document, file_fingerprint
 
+# v1.19.1 — perché un PDF non è entrato nell'indice
+PDF_NO_TEXT = "no_text"        # si apre e ha pagine, ma il testo estratto è vuoto: una scansione
+PDF_UNREADABLE = "unreadable"  # pypdf non lo legge: rovinato, protetto, senza pagine
+
 
 class LocalFolderAdapter(WikiAdapter):
     """
@@ -40,6 +44,10 @@ class LocalFolderAdapter(WikiAdapter):
         # com'è; None vuol dire «quelle di serie del tipo di vault riconosciuto»
         given = config.get("exclude_patterns") if config else None
         self.exclude_patterns = None if given is None else list(given)
+        # v1.19.1 — i PDF letti che non hanno dato un documento:
+        # {percorso relativo: PDF_NO_TEXT | PDF_UNREADABLE}. Si riempie mentre
+        # si caricano i file; chi indicizza lo legge per dirlo nel pannello.
+        self.pdf_problems: Dict[str, str] = {}
     
     def connect(self) -> bool:
         """
@@ -64,6 +72,7 @@ class LocalFolderAdapter(WikiAdapter):
             Lista di Document caricati
         """
         self.documents = []
+        self.pdf_problems = {}
         
         if not self.connect():
             return self.documents
@@ -151,7 +160,12 @@ class LocalFolderAdapter(WikiAdapter):
             elif ext in [".html", ".htm"]:
                 content = self._load_html_file(file_path)
             elif ext == ".pdf":
-                content = self._load_pdf_file(file_path)
+                content, problem = self._read_pdf(file_path)
+                rel_path = self.rel_path_of(file_path)
+                if problem:
+                    self.pdf_problems[rel_path] = problem
+                    return None
+                self.pdf_problems.pop(rel_path, None)
             else:
                 return None
             
@@ -229,33 +243,39 @@ class LocalFolderAdapter(WikiAdapter):
             print(f"⚠️ Errore parsing HTML {file_path}: {e}")
         return ""
     
-    def _load_pdf_file(self, file_path: Path) -> str:
+    def _read_pdf(self, file_path: Path):
         """
-        Carica file PDF.
-        
+        v1.19.1 — (testo, problema) di un PDF. Il problema è None se il testo
+        c'è; PDF_NO_TEXT se il PDF si apre e ha pagine ma il testo estratto è
+        vuoto o di soli spazi (una scansione: solo immagini); PDF_UNREADABLE
+        se pypdf non riesce a leggerlo (rovinato, protetto) o non ha pagine.
         Richiede pypdf.
-        
-        Args:
-            file_path: Path del file PDF
-            
-        Returns:
-            Testo estratto dal PDF
         """
         try:
             from pypdf import PdfReader
-            reader = PdfReader(str(file_path))
-            text_parts = []
-            for page in reader.pages:
-                text = page.extract_text()
-                if text:
-                    text_parts.append(text)
-            return "\n\n".join(text_parts)
         except ImportError:
             print("⚠️ pypdf non installato. Installa con: pip install pypdf")
+            return "", PDF_UNREADABLE
+        try:
+            reader = PdfReader(str(file_path))
+            pages = 0
+            text_parts = []
+            for page in reader.pages:
+                pages += 1
+                text = page.extract_text()
+                # come per i PDF allegati a un messaggio (core/file_processors.py):
+                # una pagina di soli spazi non è testo
+                if text and text.strip():
+                    text_parts.append(text)
         except Exception as e:
             print(f"⚠️ Errore lettura PDF {file_path}: {e}")
-        return ""
-    
+            return "", PDF_UNREADABLE
+        if not pages:
+            return "", PDF_UNREADABLE
+        if not text_parts:
+            return "", PDF_NO_TEXT
+        return "\n\n".join(text_parts), None
+
     def get_stats(self) -> Dict[str, Any]:
         """
         Ritorna statistiche della cartella caricata.

@@ -60,9 +60,24 @@ FIELDS = (
     "building",       # 1 su una raccolta provvisoria che si riempie a gruppi: si può riprendere
     "files_total",    # i file da indicizzare (raccolta provvisoria)
     "files_done",     # i file già scritti (raccolta provvisoria)
+    # v1.19.1 — i PDF che non sono entrati nell'indice
+    "pdf_no_text",           # quanti PDF senza testo (scansioni: solo immagini)
+    "pdf_no_text_names",     # i loro percorsi relativi (i primi PDF_NAMES_KEPT)
+    "pdf_unreadable",        # quanti PDF non letti (rovinati, protetti)
+    "pdf_unreadable_names",  # i loro percorsi relativi (i primi PDF_NAMES_KEPT)
 )
 # I campi che sono liste: nei metadati di ChromaDB stanno come testo JSON
-LIST_FIELDS = ("extensions", "exclusions")
+LIST_FIELDS = ("extensions", "exclusions", "pdf_no_text_names", "pdf_unreadable_names")
+# v1.19.1 — dei PDF non indicizzati si registra il numero vero e, dei nomi, al
+# massimo questi: i metadati della raccolta si rileggono a ogni giro della pagina
+PDF_NAMES_KEPT = 100
+# quanti nomi si scrivono nel riepilogo che passa, prima di «e altri N»
+PDF_NAMES_SHOWN = 10
+PDF_FIELDS = ("pdf_no_text", "pdf_no_text_names", "pdf_unreadable", "pdf_unreadable_names")
+PDF_ADVICE = (
+    "L'app non legge il testo dentro le immagini: per farli entrare vanno passati prima "
+    "da un programma di riconoscimento del testo (OCR)."
+)
 
 # v1.17.0 — i nomi delle raccolte
 COLLECTION_PREFIX = "kb_"
@@ -622,6 +637,90 @@ def exclusions_saved_text(shown: str, preview: Dict[str, Any]) -> str:
         f"Al prossimo «🔄 Aggiorna» {_plural(out, 'file uscirà', 'file usciranno')} dall'indice e "
         f"{_plural(incoming, 'entrerà', 'entreranno')}. Non è partito niente: premi «🔄 Aggiorna» quando vuoi."
     )
+
+
+# ----------------------------------------------------------------------------
+# v1.19.1 — i PDF che non entrano nell'indice: senza testo, o non letti
+# ----------------------------------------------------------------------------
+
+def pdf_fields(skipped: Optional[Dict[str, List[str]]]) -> Dict[str, Any]:
+    """
+    I quattro campi da registrare con l'indice, da {"no_text": [...],
+    "unreadable": [...]}. Sempre tutti e quattro: None dove non c'è niente,
+    così il dato di prima sparisce (vedi to_metadata).
+    """
+    skipped = skipped or {}
+    fields: Dict[str, Any] = {}
+    for key in ("no_text", "unreadable"):
+        names = sorted(str(n) for n in (skipped.get(key) or []))
+        fields[f"pdf_{key}"] = len(names) or None
+        fields[f"pdf_{key}_names"] = names[:PDF_NAMES_KEPT] or None
+    return fields
+
+
+def pdf_skipped(info: Optional[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    """I PDF non indicizzati registrati con un indice: {"no_text": {"count", "names"}, "unreadable": {...}}."""
+    info = info or {}
+    result = {}
+    for key in ("no_text", "unreadable"):
+        names = [str(n) for n in (info.get(f"pdf_{key}_names") or [])]
+        try:
+            count = int(info.get(f"pdf_{key}") or 0)
+        except (TypeError, ValueError):
+            count = 0
+        result[key] = {"count": max(count, len(names)), "names": names}
+    return result
+
+
+def _names_text(names: List[str], count: int, shown: int = PDF_NAMES_SHOWN) -> str:
+    """«a.pdf, b.pdf e altri 3»: i primi `shown`, poi quanti ne restano."""
+    text = ", ".join(names[:shown])
+    rest = int(count) - min(len(names), shown)
+    if rest > 0:
+        text += f" e {'altro' if rest == 1 else 'altri'} {thousands(rest)}" if text else f"{thousands(rest)}"
+    return text
+
+
+def pdf_counts_text(info: Optional[Dict[str, Any]]) -> Optional[str]:
+    """
+    La riga che resta sotto le statistiche dell'indice: «2 PDF senza testo,
+    non indicizzati», «1 PDF non letto», o tutte e due. None se non ce ne sono.
+    """
+    skipped = pdf_skipped(info)
+    parts = []
+    if skipped["no_text"]["count"]:
+        n = skipped["no_text"]["count"]
+        parts.append(f"{thousands(n)} PDF senza testo, non {'indicizzato' if n == 1 else 'indicizzati'}")
+    if skipped["unreadable"]["count"]:
+        n = skipped["unreadable"]["count"]
+        parts.append(f"{thousands(n)} PDF non {'letto' if n == 1 else 'letti'}")
+    return " · ".join(parts) or None
+
+
+def pdf_notice(info: Optional[Dict[str, Any]]) -> Optional[str]:
+    """
+    L'avviso nel riepilogo di un'indicizzazione e di «Aggiorna»:
+    «⚠️ 2 PDF senza testo, non indicizzati: a.pdf, b.pdf. L'app non legge…
+    1 PDF non letto (rovinato o protetto): c.pdf.» None se non ce ne sono.
+    """
+    skipped = pdf_skipped(info)
+    sentences = []
+    item = skipped["no_text"]
+    if item["count"]:
+        n = item["count"]
+        sentences.append(
+            f"{thousands(n)} PDF senza testo, non {'indicizzato' if n == 1 else 'indicizzati'}: "
+            f"{_names_text(item['names'], n)}. {PDF_ADVICE}"
+        )
+    item = skipped["unreadable"]
+    if item["count"]:
+        n = item["count"]
+        sentences.append(
+            f"{thousands(n)} PDF non {'letto' if n == 1 else 'letti'} "
+            f"({'rovinato o protetto' if n == 1 else 'rovinati o protetti'}): "
+            f"{_names_text(item['names'], n)}."
+        )
+    return ("⚠️ " + " ".join(sentences)) if sentences else None
 
 
 def rebuild_reasons(info: Dict[str, Any], wanted: Dict[str, Any]) -> List[str]:

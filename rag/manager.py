@@ -180,6 +180,8 @@ class KnowledgeBaseManager:
             "over_limit": over_limit,
             "token_limit": token_limit,
             "seconds": round(seconds, 1),
+            # v1.19.1 — i PDF senza testo o non letti (una cartella senza ChromaDB)
+            **self._pdf_fields(self._adapter_pdf_skipped()),
         }
         if provisional is not None:
             replaces = [previous["name"]] if previous and previous["name"] != name else []
@@ -322,6 +324,8 @@ class KnowledgeBaseManager:
             "token_limit": token_limit,
             "seconds": progress["seconds"],
             "seconds_chunks": progress["seconds_chunks"] or None,
+            # v1.19.1 — i PDF che non sono entrati: il numero e i nomi restano con l'indice
+            **self._pdf_fields(plan.pdf_skipped),
         }
         replaces = [previous["name"]] if previous and previous["name"] != name else []
         if not store.commit_index(provisional, name, info, replaces=replaces):
@@ -329,6 +333,18 @@ class KnowledgeBaseManager:
         if progress_callback:
             progress_callback("✅ Indicizzazione completata!", 1.0)
         return True
+
+    @staticmethod
+    def _pdf_fields(skipped: Dict[str, List[str]]) -> Dict[str, Any]:
+        """v1.19.1 — i campi dei PDF non indicizzati, senza quelli vuoti."""
+        return {k: v for k, v in index_info.pdf_fields(skipped).items() if v is not None}
+
+    def _adapter_pdf_skipped(self) -> Dict[str, List[str]]:
+        problems = getattr(self.adapter, "pdf_problems", None) or {}
+        return {
+            "no_text": [r for r, why in problems.items() if why == "no_text"],
+            "unreadable": [r for r, why in problems.items() if why == "unreadable"],
+        }
 
     def _token_limit(self) -> Optional[int]:
         try:
@@ -398,6 +414,8 @@ class KnowledgeBaseManager:
         Restituisce un dizionario con «status»:
           done      fatto: «summary» (il riepilogo), «counts», «computed», «seconds»
           nothing   niente da fare: «message»
+        (v1.19.1 — in questi due casi anche «pdf_notice»: l'avviso dei PDF
+        senza testo o non letti, o None)
           rebuild   l'aggiornamento parziale non vale: «reasons», e va rifatto
           missing   la cartella non si vede: non si toglie niente
           confirm   più della metà dei file risulta sparita: si chiede prima
@@ -484,11 +502,23 @@ class KnowledgeBaseManager:
                 return old_format
 
             half_before = bool(info.get("updating"))
+            # v1.19.1 — i PDF senza testo o non letti: l'elenco di adesso
+            pdf_now = index_info.pdf_fields(plan.pdf_skipped)
+            pdf_notice = index_info.pdf_notice(pdf_now)
             if plan.nothing and not half_before:
+                if any(info.get(k) != pdf_now[k] for k in index_info.PDF_FIELDS):
+                    # nessun file da scrivere, ma l'elenco dei PDF è cambiato (o
+                    # l'indice è di prima della 1.19.1 e non l'aveva): si
+                    # registra quello, e solo quello
+                    store.write_info(collection, {
+                        **{k: v for k, v in info.items() if k not in index_info.PDF_FIELDS},
+                        **self._pdf_fields(plan.pdf_skipped),
+                    })
                 return {
                     "status": "nothing", "counts": plan.counts,
                     "seconds": time.monotonic() - started,
                     "message": "✅ " + index_info.nothing_to_update_text(plan.unchanged),
+                    "pdf_notice": pdf_notice,
                 }
             if plan.mostly_missing and not confirm_missing:
                 return {
@@ -528,7 +558,10 @@ class KnowledgeBaseManager:
 
             # I dati dell'indice: documenti, chunk, oltre il limite e data si
             # ricalcolano; i secondi solo sui chunk ricalcolati
-            new_info = {k: v for k, v in info.items() if k != "updating"}
+            new_info = {
+                k: v for k, v in info.items() if k != "updating" and k not in index_info.PDF_FIELDS
+            }
+            new_info.update(self._pdf_fields(plan.pdf_skipped))
             new_info["documents"] = plan.document_count
             new_info["chunks"] = collection.count()
             new_info["at"] = self.last_indexed = datetime.now().isoformat(timespec="microseconds")
@@ -558,6 +591,7 @@ class KnowledgeBaseManager:
                 "status": "done", "summary": summary, "counts": plan.counts,
                 "computed": outcome.computed, "reused": outcome.reused, "seconds": seconds,
                 "message": f"✅ Indice di «{shown}» aggiornato: {summary}",
+                "pdf_notice": pdf_notice,
             }
 
     # ------------------------------------------------------------------

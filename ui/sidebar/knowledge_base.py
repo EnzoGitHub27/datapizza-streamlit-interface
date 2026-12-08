@@ -69,6 +69,8 @@ import time
 # indicizzazione, mostrato al giro dopo
 KB_CONVERSATION_NOTICE_KEY = "kb_conversation_notice"
 KB_INDEX_DONE_KEY = "kb_index_done"
+# v1.19.1 — l'avviso dei PDF senza testo o non letti, sotto l'esito
+KB_INDEX_WARN_KEY = "kb_index_warn"
 # v1.17.0 — il menu «Indice in uso», l'azione in attesa di conferma (rifare o
 # cancellare), e la sorgente da proporre in «Indicizza una sorgente nuova»
 # quando si apre una conversazione salvata
@@ -349,6 +351,9 @@ def render_knowledge_base_config(connection_type: str, base_url: str = "", conta
     done = st.session_state.pop(KB_INDEX_DONE_KEY, None)
     if done:
         _container.success(done)
+    warn = st.session_state.pop(KB_INDEX_WARN_KEY, None)
+    if warn:
+        _container.warning(warn)
     notice = st.session_state.get(KB_CONVERSATION_NOTICE_KEY)
     if notice:
         _container.warning(notice)
@@ -597,6 +602,7 @@ def _resume(kb_manager, item: dict):
             f"{index_info.counts_text(stats.get('document_count', 0), stats.get('chunk_count', 0))}; "
             f"la ripresa ha preso {index_info.format_seconds(time.monotonic() - started)}"
         )
+        st.session_state[KB_INDEX_WARN_KEY] = index_info.pdf_notice(stats.get("index"))
         st.session_state.pop(KB_CONVERSATION_NOTICE_KEY, None)
         st.rerun()
     progress_bar.empty()
@@ -634,13 +640,21 @@ def _update(kb_manager, entry: dict, confirm_missing: bool = False):
         st.session_state.pop(KB_EXCLUSIONS_NOTE_KEY, None)
     if status == "done":
         st.session_state[KB_INDEX_DONE_KEY] = result["message"]
+        st.session_state[KB_INDEX_WARN_KEY] = result.get("pdf_notice")
         st.rerun()
     progress_bar.empty()
     plan_slot.empty()
     if status == "nothing":
-        _container.success(
+        nothing = (
             f"{result['message']} (controllo fatto in {index_info.format_seconds(result.get('seconds', 0))})"
         )
+        if result.get("pdf_notice"):
+            # v1.19.1 — niente da scrivere, ma ci sono PDF che non entrano: si
+            # riparte, così la riga sotto le statistiche dice l'elenco di adesso
+            st.session_state[KB_INDEX_DONE_KEY] = nothing
+            st.session_state[KB_INDEX_WARN_KEY] = result["pdf_notice"]
+            st.rerun()
+        _container.success(nothing)
     elif status == "rebuild":
         # non parte: si dice perché e si propone «Rifai», con la stima
         st.session_state[KB_INDEX_PENDING_KEY] = {"action": "rebuild", "name": name, "why": result["message"]}
@@ -1437,6 +1451,7 @@ def _sync_source(source_type: str, config: dict):
             f"{index_info.counts_text(stats.get('document_count', 0), stats.get('chunk_count', 0))} "
             f"in {format_remaining(time.monotonic() - started).lstrip('~')}"
         )
+        st.session_state[KB_INDEX_WARN_KEY] = index_info.pdf_notice(stats.get("index"))
         st.session_state.pop(KB_CONVERSATION_NOTICE_KEY, None)
         st.session_state.pop(KB_SOURCE_PRESELECT_KEY, None)
         st.session_state.pop(KB_EXCLUSIONS_NOTE_KEY, None)
@@ -1596,6 +1611,7 @@ def _render_kb_stats(entry: dict):
             "⚠️ L'ultimo aggiornamento è rimasto a metà: l'indice si può interrogare; "
             "premi «🔄 Aggiorna» per finirlo."
         )
+    _render_pdf_skipped(info)
     over_text = index_info.over_limit_text(info, chunk_count)
     if over_text:
         _container.caption(
@@ -1622,6 +1638,36 @@ def _render_kb_stats(entry: dict):
             _container.caption(f"🌍 Embedding: `{short_name}`")
     elif kb_manager and kb_manager.vector_store.use_chromadb:
         _container.caption("⚠️ Embedding: non registrato (indice fatto prima della 1.15.0)")
+
+
+def _render_pdf_skipped(info: dict):
+    """
+    v1.19.1 — I PDF che non sono entrati nell'indice restano in vista: una
+    riga con il numero («2 PDF senza testo, non indicizzati») che si apre sui
+    nomi e su che cosa fare. Numero e nomi sono registrati con l'indice e si
+    aggiornano a ogni «Aggiorna»; se non ce ne sono la riga non compare.
+    """
+    text = index_info.pdf_counts_text(info)
+    if not text:
+        return
+    skipped = index_info.pdf_skipped(info)
+    with _container.expander(f"⚠️ {text}", expanded=False):
+        for key, title, advice in (
+            ("no_text", "Senza testo (solo immagini, come una scansione)", index_info.PDF_ADVICE),
+            ("unreadable", "Non letti (rovinati o protetti)",
+             "Prova ad aprirli con un lettore di PDF: se non si aprono nemmeno lì sono da rifare; "
+             "se chiedono una password, salvane una copia senza."),
+        ):
+            item = skipped[key]
+            if not item["count"]:
+                continue
+            st.caption(f"**{title}:**")
+            st.caption("  \n".join(f"`{name}`" for name in item["names"]))
+            rest = item["count"] - len(item["names"])
+            if rest > 0:
+                st.caption(f"…e {'altro' if rest == 1 else 'altri'} {index_info.thousands(rest)}.")
+            st.caption(advice)
+        st.caption("L'elenco si aggiorna a ogni «🔄 Aggiorna».")
 
 
 def _render_rag_params():
