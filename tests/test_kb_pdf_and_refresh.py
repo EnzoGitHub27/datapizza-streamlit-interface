@@ -168,7 +168,9 @@ def test_le_scansioni_tolte_dalla_cartella_tolgono_la_riga(tmp_path):
     (folder / "verbale_rovinato.pdf").unlink()
     result = _new_manager().update_index(name)
     assert result["status"] == "nothing" and result["pdf_notice"] is None
+    assert result["pdf_changed"] is True, "l'elenco registrato è cambiato: chi disegna deve saperlo"
     assert not any(k in _info() for k in index_info.PDF_FIELDS)
+    assert _new_manager().update_index(name)["pdf_changed"] is False
 
 
 def test_il_riepilogo_dice_i_primi_dieci_nomi_e_poi_quanti_altri(tmp_path):
@@ -510,3 +512,46 @@ def test_nell_app_il_pulsante_della_sorgente_nuova_aggiorna_o_rifa(monkeypatch, 
     assert not at.exception, at.exception
     assert "Indicizzazione completata: 4 documenti" in _sidebar_text(at)
     assert _info()["chunk_size"] == 800 and _info()["exclusions"][-1] == "_demo"
+
+
+# ============================================================================
+# Dopo le prove a mano: la riga dei PDF dice subito l'elenco di adesso
+# ============================================================================
+
+def test_nell_app_tolto_l_ultimo_pdf_la_riga_sparisce_al_primo_aggiorna(monkeypatch, tmp_path):
+    folder = tmp_path / "Cartella_Prova"
+    _note(folder, "nota.md")
+    pdf_rovinato(folder / "verbale_rovinato.pdf")
+    _index(folder, extensions=WITH_PDF)
+    _restart()
+    at, _ = _app(monkeypatch, tmp_path, use_knowledge_base=True)
+    assert [e.label for e in _pdf_box(at)] == ["⚠️ 1 PDF non letto"]
+
+    (folder / "verbale_rovinato.pdf").unlink()
+    next(b for b in at.sidebar.button if b.key == "kb_index_update").click().run()
+    assert not at.exception, at.exception
+    # niente da scrivere fra i chunk, ma l'elenco dei PDF si è svuotato: la riga
+    # non c'è più già in questo giro, e l'esito si vede lo stesso
+    assert _pdf_box(at) == []
+    assert any("Niente da aggiornare: 1 file invariato" in s.value for s in at.sidebar.success)
+    assert not any(k in _info() for k in index_info.PDF_FIELDS)
+
+
+def test_nell_app_un_aggiorna_fermato_da_un_errore_lo_dice_con_le_righe_di_adesso(monkeypatch, tmp_path):
+    folder = tmp_path / "Cartella_Prova"
+    _note(folder, "nota.md")
+    _index(folder)
+    _restart()
+    at, _ = _app(monkeypatch, tmp_path, use_knowledge_base=True)
+    assert "rimasto a metà" not in _sidebar_text(at)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("disco pieno")
+
+    monkeypatch.setattr("rag.incremental.apply_plan", broken)
+    _note(folder, "nuova.md")
+    next(b for b in at.sidebar.button if b.key == "kb_index_update").click().run()
+    assert not at.exception, at.exception
+    # l'errore si legge, e sotto le statistiche c'è già la riga dell'aggiornamento a metà
+    assert any("interrotto da un errore (disco pieno)" in e.value for e in at.sidebar.error)
+    assert "L'ultimo aggiornamento è rimasto a metà" in _sidebar_text(at)

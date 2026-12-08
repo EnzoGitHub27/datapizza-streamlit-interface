@@ -503,7 +503,8 @@ class KnowledgeBaseManager:
             pdf_now = index_info.pdf_fields(plan.pdf_skipped)
             pdf_notice = index_info.pdf_notice(pdf_now)
             if plan.nothing and not half_before:
-                if any(info.get(k) != pdf_now[k] for k in index_info.PDF_FIELDS):
+                pdf_changed = any(info.get(k) != pdf_now[k] for k in index_info.PDF_FIELDS)
+                if pdf_changed:
                     # nessun file da scrivere, ma l'elenco dei PDF è cambiato (o
                     # l'indice è di prima della 1.19.1 e non l'aveva): si
                     # registra quello, e solo quello
@@ -516,6 +517,8 @@ class KnowledgeBaseManager:
                     "seconds": time.monotonic() - started,
                     "message": "✅ " + index_info.nothing_to_update_text(plan.unchanged),
                     "pdf_notice": pdf_notice,
+                    # l'elenco registrato è appena cambiato: chi disegna lo rilegge
+                    "pdf_changed": pdf_changed,
                 }
             if plan.mostly_missing and not confirm_missing:
                 return {

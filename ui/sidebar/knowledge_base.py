@@ -74,6 +74,9 @@ KB_CONVERSATION_NOTICE_KEY = "kb_conversation_notice"
 KB_INDEX_DONE_KEY = "kb_index_done"
 # v1.19.1 — l'avviso dei PDF senza testo o non letti, sotto l'esito
 KB_INDEX_WARN_KEY = "kb_index_warn"
+# v1.19.1 — un lavoro finito con un errore: si dice al giro dopo, in cima, così
+# le statistiche e le righe sotto sono quelle dell'indice com'è rimasto
+KB_INDEX_FAIL_KEY = "kb_index_fail"
 # v1.17.0 — il menu «Indice in uso», l'azione in attesa di conferma (rifare o
 # cancellare), e la sorgente da proporre in «Indicizza una sorgente nuova»
 # quando si apre una conversazione salvata
@@ -208,6 +211,7 @@ def _preselect_index(options: list, routing: dict) -> int:
 
 # Container di modulo — settato da render_knowledge_base_config()
 _container = None
+
 
 
 # ----------------------------------------------------------------------------
@@ -354,6 +358,9 @@ def render_knowledge_base_config(connection_type: str, base_url: str = "", conta
     done = st.session_state.pop(KB_INDEX_DONE_KEY, None)
     if done:
         _container.success(done)
+    fail = st.session_state.pop(KB_INDEX_FAIL_KEY, None)
+    if fail:
+        _container.error(fail)
     warn = st.session_state.pop(KB_INDEX_WARN_KEY, None)
     if warn:
         _container.warning(warn)
@@ -610,7 +617,11 @@ def _resume(kb_manager, item: dict):
         st.rerun()
     progress_bar.empty()
     plan_slot.empty()
-    (_container.error if result["status"] == "error" else _container.warning)(result["message"])
+    if result["status"] == "error":
+        # v1.19.1 — si riparte: quello che c'è sopra è già disegnato, e dice i numeri di prima
+        st.session_state[KB_INDEX_FAIL_KEY] = result["message"]
+        st.rerun()
+    _container.warning(result["message"])
 
 
 def _update(kb_manager, entry: dict, confirm_missing: bool = False):
@@ -641,23 +652,22 @@ def _update(kb_manager, entry: dict, confirm_missing: bool = False):
     st.session_state.pop(KB_INDEX_PENDING_KEY, None)
     if status in ("done", "nothing"):
         st.session_state.pop(KB_EXCLUSIONS_NOTE_KEY, None)
-    if status == "done":
-        st.session_state[KB_INDEX_DONE_KEY] = result["message"]
+    message = result["message"]
+    if status == "nothing":
+        message += f" (controllo fatto in {index_info.format_seconds(result.get('seconds', 0))})"
+    # v1.19.1 — le statistiche e la riga dei PDF, qui sopra, sono già disegnate
+    # con i dati di prima del controllo. Se sono cambiati si riparte, e l'esito
+    # si legge in cima al giro dopo: anche con «Niente da aggiornare», quando
+    # l'elenco dei PDF è appena cambiato (o si è svuotato) o ha un avviso da dare.
+    if status == "done" or (status == "nothing" and (result.get("pdf_notice") or result.get("pdf_changed"))):
+        st.session_state[KB_INDEX_DONE_KEY] = message
         st.session_state[KB_INDEX_WARN_KEY] = result.get("pdf_notice")
         st.rerun()
     progress_bar.empty()
     plan_slot.empty()
     if status == "nothing":
-        nothing = (
-            f"{result['message']} (controllo fatto in {index_info.format_seconds(result.get('seconds', 0))})"
-        )
-        if result.get("pdf_notice"):
-            # v1.19.1 — niente da scrivere, ma ci sono PDF che non entrano: si
-            # riparte, così la riga sotto le statistiche dice l'elenco di adesso
-            st.session_state[KB_INDEX_DONE_KEY] = nothing
-            st.session_state[KB_INDEX_WARN_KEY] = result["pdf_notice"]
-            st.rerun()
-        _container.success(nothing)
+        # sopra non è cambiato niente: l'esito si scrive qui, senza ripartire
+        _container.success(message)
     elif status == "rebuild":
         # non parte: si dice perché e si propone «Rifai», con la stima
         st.session_state[KB_INDEX_PENDING_KEY] = {"action": "rebuild", "name": name, "why": result["message"]}
@@ -668,7 +678,9 @@ def _update(kb_manager, entry: dict, confirm_missing: bool = False):
         }
         st.rerun()
     elif status == "error":
-        _container.error(result["message"])
+        # può essersi fermato a metà: le righe sopra direbbero l'indice di prima
+        st.session_state[KB_INDEX_FAIL_KEY] = result["message"]
+        st.rerun()
     else:
         _container.warning(result["message"])
 
@@ -1442,7 +1454,11 @@ def _refresh_source(kb_manager, adapter) -> bool:
             st.session_state[KB_INDEX_DONE_KEY] = message
             st.session_state[KB_INDEX_WARN_KEY] = result.get("pdf_notice")
         st.rerun()
-    (_container.error if status == "error" else _container.warning)(result["message"])
+    if status == "error":
+        # può essersi fermato a metà: si riparte, come per «Aggiorna»
+        st.session_state[KB_INDEX_FAIL_KEY] = result["message"]
+        st.rerun()
+    _container.warning(result["message"])
     return True
 
 
