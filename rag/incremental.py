@@ -27,6 +27,7 @@
 # ============================================================================
 
 import time
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from .models import Chunk, Document, FILE_CHUNKS_FIELD
@@ -123,6 +124,7 @@ class Plan:
         self.half: List[Document] = []
         self.touched: List[Document] = []
         self.removed: List[str] = []       # rel_path che nell'indice ci sono e nella cartella no
+        self.excluded = 0                  # di questi, quelli che sul disco ci sono ancora: ora esclusi o nascosti
         self.unchanged = 0
         self.empty_docs = 0                # documenti letti che non danno chunk
         self.chunks: Dict[str, List[Chunk]] = {}
@@ -165,12 +167,17 @@ class Plan:
         return {
             "new": len(self.new), "changed": len(self.changed), "removed": len(self.removed),
             "unchanged": self.unchanged, "touched": len(self.touched), "half": len(self.half),
+            "excluded": self.excluded,
         }
 
     @property
     def mostly_missing(self) -> bool:
-        """Più della metà dei file dell'indice non si trova più nella cartella."""
-        return self.indexed_files > 0 and len(self.removed) * 2 > self.indexed_files
+        """
+        Più della metà dei file dell'indice non si trova più nella cartella.
+        v1.19.0 — non contano quelli che sul disco ci sono e sono usciti
+        perché esclusi o nascosti: lì non c'è un disco staccato da temere.
+        """
+        return self.indexed_files > 0 and (len(self.removed) - self.excluded) * 2 > self.indexed_files
 
     def all_chunks(self) -> List[Chunk]:
         return [c for d in self.to_write for c in self.chunks[d.metadata["rel_path"]]]
@@ -233,7 +240,18 @@ def make_plan(collection, adapter, chunker, scan_progress: Callable[[int, int], 
         else:
             plan.changed.append(document)
         plan.chunks[rel_path] = chunks
-    plan.removed.extend(rel_path for rel_path in files if rel_path not in on_disk)
+    # v1.19.0 — i file dell'indice che l'elenco dei file non dà più: spariti
+    # dal disco, oppure ancora lì ma ora in una cartella esclusa o nascosti
+    root = getattr(adapter, "folder_path", None)
+    for rel_path in files:
+        if rel_path in on_disk:
+            continue
+        plan.removed.append(rel_path)
+        try:
+            if root and (Path(root) / rel_path).is_file():
+                plan.excluded += 1
+        except OSError:
+            pass
     return plan
 
 

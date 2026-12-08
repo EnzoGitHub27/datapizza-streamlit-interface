@@ -127,6 +127,8 @@ def _file_becomes_excluded(folder):
     # «archivio» è fra le cartelle escluse registrate con l'indice
     (folder / "archivio").mkdir()
     (folder / "nota_2.md").rename(folder / "archivio" / "nota_2.md")
+    # (spostato: al suo vecchio posto non c'è più, quindi non conta fra gli
+    # «esclusi o nascosti», che sono i file rimasti dov'erano)
     return {"removed": 1, "unchanged": 2}, set()
 
 
@@ -415,8 +417,9 @@ def test_con_parametri_diversi_aggiorna_non_parte_e_dice_che_cosa_e_cambiato(tmp
 
     [reason] = refused(adapter=adapter(extensions=[".md", ".txt"]))["reasons"]
     assert reason == "le estensioni (erano .md; ora .md, .txt)"
-    [reason] = refused(adapter=adapter(exclude_patterns=["bozze"]))["reasons"]
-    assert reason == "le cartelle escluse (erano nessuna; ora bozze)"
+    # v1.19.0 — le cartelle escluse non sono più un motivo per rifare
+    wanted = manager._wanted(adapter(exclude_patterns=["bozze"]), manager._from_info(info_before)[1])
+    assert wanted["exclusions"] == ["bozze"] and index_info.rebuild_reasons(info_before, wanted) == []
     [reason] = refused(adapter=adapter(recursive=False))["reasons"]
     assert reason == "le sottocartelle (prima comprese, ora escluse)"
 

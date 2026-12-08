@@ -390,6 +390,11 @@ class KnowledgeBaseManager:
         esclusioni, sottocartelle). Se `adapter` o `chunker` sono dati e non
         coincidono con quelli registrati, non parte.
 
+        v1.19.0 — le cartelle escluse fanno eccezione: non fermano mai
+        l'aggiornamento. Valgono quelle registrate con l'indice (si cambiano
+        con set_exclusions); i file che ne escono sono «tolti», quelli che
+        entrano sono «nuovi», gli altri restano come sono.
+
         Restituisce un dizionario con «status»:
           done      fatto: «summary» (il riepilogo), «counts», «computed», «seconds»
           nothing   niente da fare: «message»

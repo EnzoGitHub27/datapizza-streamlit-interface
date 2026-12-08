@@ -567,12 +567,19 @@ def found_text(counts: Dict[str, int]) -> str:
     """
     Che cosa ha trovato «Aggiorna» confrontando la cartella con l'indice:
     «3 nuovi, 2 cambiati, 1 tolto, 2.894 invariati»; in più, solo se ci sono,
-    i file toccati senza cambiare contenuto e quelli rimasti a metà.
+    i file toccati senza cambiare contenuto e quelli rimasti a metà. Dei file
+    tolti dice quanti lo sono perché ora sono esclusi o nascosti (v1.19.0):
+    «93 tolti (85 perché ora esclusi o nascosti)».
     """
+    removed = _plural(counts.get("removed", 0), "tolto", "tolti")
+    if counts.get("excluded"):
+        # v1.19.0 — sul disco ci sono ancora: sono in una cartella esclusa o nascosti
+        removed += f" ({thousands(counts['excluded'])} perché ora "
+        removed += ("escluso o nascosto)" if int(counts["excluded"]) == 1 else "esclusi o nascosti)")
     parts = [
         _plural(counts.get("new", 0), "nuovo", "nuovi"),
         _plural(counts.get("changed", 0), "cambiato", "cambiati"),
-        _plural(counts.get("removed", 0), "tolto", "tolti"),
+        removed,
         _plural(counts.get("unchanged", 0), "invariato", "invariati"),
     ]
     if counts.get("touched"):
@@ -621,9 +628,12 @@ def rebuild_reasons(info: Dict[str, Any], wanted: Dict[str, Any]) -> List[str]:
     """
     Quando l'aggiornamento parziale non vale: che cosa è diverso fra i dati
     registrati con l'indice (`info`) e quelli con cui si lavorerebbe adesso
-    (`wanted`: chunk_size, chunk_overlap, extensions, exclusions, recursive).
+    (`wanted`: chunk_size, chunk_overlap, extensions, recursive).
     Lista vuota se è tutto uguale. Il modello degli embedding lo confronta
     chi apre ChromaDB (vedi «stale»).
+
+    v1.19.0 — le cartelle escluse non sono più un motivo: se cambiano basta
+    «Aggiorna», che toglie i file usciti e aggiunge quelli entrati.
     """
     reasons = []
     for key, label in (("chunk_size", "la dimensione dei chunk"), ("chunk_overlap", "la sovrapposizione")):
@@ -631,7 +641,7 @@ def rebuild_reasons(info: Dict[str, Any], wanted: Dict[str, Any]) -> List[str]:
             continue
         if int(wanted[key]) != int(info[key]):
             reasons.append(f"{label} (era {int(info[key])}, ora {int(wanted[key])})")
-    for key, label in (("extensions", "le estensioni"), ("exclusions", "le cartelle escluse")):
+    for key, label in (("extensions", "le estensioni"),):
         if wanted.get(key) is None or info.get(key) is None:
             continue
         old, new = sorted(str(v) for v in info[key]), sorted(str(v) for v in wanted[key])
