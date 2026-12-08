@@ -453,17 +453,73 @@ def _short_model(tag: str) -> str:
     return str(tag).rsplit("/", 1)[-1]
 
 
+def new_source_plan(
+    existing: Optional[Dict[str, Any]],
+    wanted: Dict[str, Any],
+    active_model: str = "",
+    interrupted: bool = False,
+) -> Dict[str, Any]:
+    """
+    v1.19.1 — Che cosa farà il pulsante di «Indicizza una sorgente nuova» con
+    la sorgente scritta: {"mode": "new" | "update" | "rebuild", "reasons": [...],
+    "why": una frase, quando si rifà per un motivo che non è un parametro cambiato}.
+
+    - nessun indice: "new";
+    - una cartella o un vault con un indice fatto con gli stessi parametri
+      (dimensione dei chunk, sovrapposizione, estensioni, sottocartelle: gli
+      stessi confronti di «Aggiorna», vedi rebuild_reasons) e lo stesso
+      modello degli embedding: "update", cioè solo i file nuovi, cambiati e
+      tolti. Le cartelle escluse non contano: se sono diverse si salvano e ci
+      pensa l'aggiornamento;
+    - tutto il resto: "rebuild", come fino alla 1.19.0. Una wiki (non ha
+      «Aggiorna»), un indice senza i dati che servono (fatto prima della
+      1.17.0), un'indicizzazione di questa sorgente rimasta a metà (il
+      pulsante riparte da capo: per continuare c'è «Riprendi»).
+    """
+    if existing is None:
+        return {"mode": "new", "reasons": []}
+    info = existing.get("info") or {}
+    if info.get("source_type", "local") != "local":
+        return {"mode": "rebuild", "reasons": []}
+    if interrupted:
+        return {"mode": "rebuild", "reasons": []}
+    if info.get("extensions") is None or info.get("chunk_size") is None:
+        return {"mode": "rebuild", "reasons": [], "why": (
+            "è stato costruito prima della versione 1.17.0 e non ha i dati che servono per "
+            "aggiornarlo a pezzi"
+        )}
+    reasons = rebuild_reasons(info, wanted)
+    if existing.get("stale"):
+        reasons.append(model_reason(existing, active_model))
+    return {"mode": "rebuild" if reasons else "update", "reasons": reasons}
+
+
+def model_reason(entry: Dict[str, Any], active_model: str) -> str:
+    """«il modello degli embedding (era X, ora Y)»: perché un indice non si aggiorna a pezzi."""
+    return (
+        f"il modello degli embedding (era {_short_model(entry.get('embedding_model') or 'non registrato')}, "
+        f"ora {_short_model(active_model)})"
+    )
+
+
 def new_source_note(
     entries: List[Dict[str, Any]],
     source_type: Optional[str],
     key: str,
     chunk_size: int,
     chunk_overlap: int,
+    plan: Optional[Dict[str, Any]] = None,
+    estimate: Optional[str] = None,
 ) -> Optional[str]:
     """
     La riga prima del pulsante, in «Indicizza una sorgente nuova»: se la
-    sorgente scritta ha già un indice lo dice (verrà rifatto, non se ne fa un
-    doppione); se no, dice che gli altri indici restano.
+    sorgente scritta ha già un indice dice che cosa gli succederà (non se ne
+    fa un doppione); se no, dice che gli altri indici restano.
+
+    v1.19.1 — con `plan` (vedi new_source_plan) per cartelle e vault dice
+    quale delle due cose farà il pulsante: «verrà aggiornato, solo i file
+    cambiati», oppure «verrà rifatto, perché è cambiato: …», con la stima
+    (`estimate`, già scritta: «circa 392 chunk, ~1 min»).
     """
     if not key:
         return None
@@ -475,12 +531,26 @@ def new_source_note(
     info = existing.get("info") or {}
     dt = indexed_at(info)
     when = f" del {dt.strftime('%d/%m')}" if dt else ""
-    text = f"ℹ️ «{entry_name(existing)}» ha già un indice{when}: verrà rifatto"
+    head = f"ℹ️ «{entry_name(existing)}» ha già un indice{when}: "
+    plan = plan or {}
+    if plan.get("mode") == "update":
+        return head + (
+            "verrà aggiornato, solo i file cambiati (nuovi, cambiati e tolti). "
+            "Gli altri restano come sono, senza ricalcolo."
+        )
+    tail = " Quello di adesso resta finché il nuovo non è completo."
+    if plan.get("reasons") or plan.get("why"):
+        why = ("perché è cambiato: " + "; ".join(plan["reasons"])) if plan.get("reasons") else f"perché {plan['why']}"
+        text = head + f"verrà rifatto, {why}"
+        if estimate:
+            text += f" ({estimate})"
+        return text + "." + tail
+    text = head + "verrà rifatto"
     params = format_params(info)
     new_params = f"{int(chunk_size)}/{int(chunk_overlap)}"
     if params and params != new_params:
         text += f" con chunk {new_params} (ora è {params})"
-    return text + ". Quello di adesso resta finché il nuovo non è completo."
+    return text + "." + tail
 
 
 def conversation_notice(

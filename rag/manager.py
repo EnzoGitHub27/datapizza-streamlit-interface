@@ -436,10 +436,7 @@ class KnowledgeBaseManager:
                 f"ℹ️ «Aggiorna» vale per cartelle e vault. L'indice di «{shown}» si rifà per intero."
             )}
         if entry.get("stale"):
-            reason = (
-                f"il modello degli embedding (era {index_info._short_model(entry.get('embedding_model') or 'non registrato')}, "
-                f"ora {index_info._short_model(get_active_model_tag())})"
-            )
+            reason = index_info.model_reason(entry, get_active_model_tag())
             return {"status": "rebuild", "reasons": [reason], "message": (
                 f"⚠️ L'indice di «{shown}» non si può aggiornare: è cambiato {reason}. Va rifatto."
             )}
@@ -593,6 +590,79 @@ class KnowledgeBaseManager:
                 "message": f"✅ Indice di «{shown}» aggiornato: {summary}",
                 "pdf_notice": pdf_notice,
             }
+
+    # ------------------------------------------------------------------
+    # v1.19.1 — il pulsante della sorgente nuova, su una cartella che ha già
+    # un indice, aggiorna invece di rifare
+    # ------------------------------------------------------------------
+
+    def new_source_plan(self, folder_path: str, wanted: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Che cosa farà il pulsante di «Indicizza una sorgente nuova» con questa
+        cartella e questi parametri (`wanted`: chunk_size, chunk_overlap,
+        extensions, recursive): vedi index_info.new_source_plan. In più
+        «entry», l'indice che c'è già (o None).
+        """
+        key = index_info.source_key("local", folder_path)
+        entry = self.find_index("local", key) if key else None
+        interrupted = False
+        if entry is not None:
+            final = index_info.collection_name("local", key)
+            interrupted = any(i.get("final") == final for i in self.list_interrupted())
+        plan = index_info.new_source_plan(entry, wanted, get_active_model_tag(), interrupted)
+        return {**plan, "entry": entry}
+
+    def refresh_source(
+        self,
+        adapter,
+        chunker: TextChunker,
+        progress_callback: Callable[[str, float], None] = None,
+        plan_callback: Callable[[Dict[str, int], int, float], None] = None,
+    ) -> Dict[str, Any]:
+        """
+        Il pulsante della sorgente nuova su una cartella che ha già un indice
+        fatto con gli stessi parametri e lo stesso modello: fa quello che fa
+        «Aggiorna» (solo i file nuovi, cambiati e tolti), e alla fine l'indice
+        è quello in uso. Se le cartelle escluse dell'adapter sono diverse da
+        quelle registrate si salvano prima, e ci pensa l'aggiornamento.
+
+        Restituisce il dizionario di update_index, con in più «name»; oppure
+        {"status": "full"} se non è il caso di aggiornare (nessun indice,
+        parametri o modello diversi, un indice senza i dati per file,
+        un'indicizzazione a metà): allora chi chiama indicizza per intero,
+        come fino alla 1.19.0.
+        """
+        store = self.vector_store
+        if not self._by_files(adapter):
+            return {"status": "full"}
+        fields = index_info.adapter_fields(adapter)
+        plan = self.new_source_plan(fields["source"], self._wanted(adapter, chunker))
+        entry = plan.get("entry")
+        if plan["mode"] != "update" or entry is None:
+            return {"status": "full", "reasons": plan.get("reasons") or []}
+        name = entry["name"]
+        shown = index_info.entry_name(entry)
+        if store.is_working(name):
+            return {"status": "busy", "name": name, "message": (
+                f"ℹ️ L'indice di «{shown}» lo sta già aggiornando un'altra scheda."
+            )}
+        wanted_exclusions = [str(p) for p in (fields.get("exclusions") or [])]
+        info = entry.get("info") or {}
+        if info.get("exclusions") is None or wanted_exclusions != self.exclusions_of(entry):
+            if not store.set_info_fields(name, {"exclusions": wanted_exclusions}):
+                return {"status": "error", "name": name, "message": (
+                    "❌ Cartelle escluse non salvate: l'indice non si lascia scrivere."
+                )}
+        result = self.update_index(
+            name, progress_callback=progress_callback, plan_callback=plan_callback,
+            adapter=adapter, chunker=chunker,
+        )
+        if result["status"] == "rebuild":
+            # l'indice non ha i dati per file: si rifà, come prima
+            return {"status": "full", "reasons": result.get("reasons") or []}
+        if result["status"] in ("done", "nothing", "confirm"):
+            self.use_index(name)
+        return {**result, "name": name}
 
     # ------------------------------------------------------------------
     # v1.19.0 — le cartelle escluse si cambiano dal pannello
