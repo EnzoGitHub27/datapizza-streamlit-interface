@@ -104,6 +104,8 @@ v1.0.0 ✅ (2026-01-01)          Base interface + Multi-provider
    │
    ├─→ Ambiente ibrido, il seguito 📋  + strada C di Annona, prova dal vivo documentata, eventuale sblocco di RAG e upload con rizzo-pii
    │
+   ├─→ Knowledge Base, il seguito 📋   + più indici insieme, «Aggiorna» per le wiki, Windows da provare, OCR per i PDF scansionati
+   │
    └─→ v2.0.0 🎯                + Semantic Layer + Knowledge Graph
 
 ✅ = Completata
@@ -495,6 +497,12 @@ Nessun altro file modificato.
 - [ ] Prova dal vivo documentata
 - [ ] Eventuale sblocco di RAG e upload verso il cloud con rizzo-pii, dopo averlo misurato sui documenti veri
 
+### Knowledge Base, il seguito 📋
+- [ ] **Interrogare più indici insieme**: oggi le risposte cercano in un indice solo, quello scelto nel menu «Indice in uso»
+- [ ] **«Aggiorna» per le wiki**: oggi l'aggiornamento dei soli file cambiati vale per cartelle e vault; l'indice di una wiki si rifà per intero
+- [ ] **Windows da provare**: l'indice della Knowledge Base (aggiornare, riprendere, liberare spazio) è provato su Linux
+- [ ] **Il riconoscimento del testo (OCR) per i PDF scansionati**: oggi l'app li segnala («N PDF senza testo, non indicizzati») e non li legge
+
 ### v2.0.0 - Preparazione Semantic Layer
 - [ ] Nella sezione «Docker & Deployment»: rizzo-pii e Annona come servizi del `docker-compose` (con la nota AGPL per l'immagine di rizzo-pii)
 - [ ] Metadati JSON-LD sui documenti
@@ -626,11 +634,13 @@ datapizza-streamlit-interface/
 | Feature | Pacchetti |
 |---------|-----------|
 | Core | streamlit, datapizza-ai |
-| RAG | chromadb, beautifulsoup4, PyPDF2 |
+| RAG | chromadb, beautifulsoup4, pypdf |
+| Embedding per il RAG (dalla 1.15.0) | sentence-transformers |
 | MediaWiki | mwclient |
 | DokuWiki | dokuwiki |
 | Export PDF | reportlab |
 | File Upload | python-docx, Pillow |
+| Test (solo sviluppo, `requirements-dev.txt`) | pytest |
 | Semantic (futuro) | rdflib, pyshacl, networkx |
 
 ---

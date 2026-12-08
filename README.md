@@ -70,6 +70,8 @@ Dalla 1.16.0 c'è un **ambiente ibrido**, **opzionale e spento per default**: pr
 Le cartelle e i file che cominciano con il punto (`.claude/`, `.obsidian/`, `.nascosto.md`) non entrano più nell'indice; le **cartelle escluse** si vedono e si cambiano dal pannello «📚 Knowledge Base» («📂 Cartelle escluse», una per riga, con «💾 Salva»), e cambiarle non fa rifare l'indice: basta «🔄 Aggiorna». La KB Chat non lascia più cartelle sul disco quando cambia il modello degli embedding, e «🧹 Libera spazio» guarda anche le sue.
 
 > **Gli indici che hai restano come sono.** Se dentro c'erano file di cartelle nascoste, il primo «🔄 Aggiorna» li toglie e lo dice: «3 tolti (3 perché ora esclusi o nascosti)». Niente da rifare.
+>
+> Fino a quel primo «🔄 Aggiorna» i file nascosti restano in un indice fatto prima della 1.19.0, e le risposte possono ancora trovarli: nel pannello non c'è un avviso, lo dice il riepilogo dell'aggiornamento.
 
 Limiti: i nascosti non si possono rimettere, e nelle cartelle escluse non ci sono i caratteri jolly. Dettagli nel CHANGELOG `[1.19.0]` e nel manuale (Cap. 9.1, 14.2, 14.4 e 14.5).
 
