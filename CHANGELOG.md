@@ -9,6 +9,41 @@ e il progetto aderisce a [Semantic Versioning](https://semver.org/lang/it/).
 ## [Unreleased]
 
 ---
+## [1.20.0] — 2026-12-09
+
+Il menu dei modelli anche per un server che non è Ollama (giro 18). «Remote host» parla da sempre il protocollo di OpenAI, quindi la chat funzionava già con un `llama-server` di llama.cpp: bastava scrivere a mano il nome del modello. Ma l'elenco dei modelli l'app lo chiedeva solo a Ollama: con un altro server «🔄 Aggiorna modelli» non trovava niente, senza dire perché, e un nome come `unsloth/Qwen4-35B-A3B-GGUF:Q4_K_M` andava scritto lettera per lettera.
+
+> **Con Ollama non cambia niente:** stessa richiesta, stesso elenco, nessuna richiesta in più. E in `remote_servers.yaml` non c'è niente da aggiungere: l'app capisce da sola che server ha davanti.
+
+### Aggiunto
+- **«🔄 Aggiorna modelli» chiede l'elenco anche a un server compatibile con OpenAI** (`core/llm_client.py`: `fetch_remote_models`, `get_remote_models`). Prima chiede `/api/tags`, come sempre; se il server non è Ollama (risponde 404, un altro codice, o qualcosa che non è l'elenco di Ollama) chiede `/v1/models` e prende i nomi dal campo `id`. Il menu «Modello», il numero accanto e la scelta che resta dopo un altro «Aggiorna» sono quelli di prima. Provato con il `llama-server` di llama.cpp a più modelli (tre modelli GGUF, porta 8080) e con l'Ollama della stessa macchina
+- **Se l'elenco non arriva, la sidebar dice perché**, in una riga sotto il pulsante: «Elenco dei modelli non disponibile: 192.168.1.21:8099 non ha risposto entro 10 secondi. Scrivi il nome del modello a mano.» Distingue il server che non risponde (spento o indirizzo sbagliato), il tempo scaduto, la chiave rifiutata o mancante (401, 403), l'indirizzo bloccato, la risposta che non si legge e il server che risponde senza modelli. Prima il motivo finiva solo nel terminale. Il campo «Modello» resta da scrivere a mano, come prima
+- **La chiave del campo «API Key (opzionale)» parte anche con la richiesta dell'elenco** («Authorization: Bearer …»). Prima l'elenco non la mandava: con un server protetto da chiave la chat funzionava e il menu no
+- `remote_servers.yaml`: nei commenti, l'esempio di un server compatibile con OpenAI (`llama-server`, porta 8080)
+
+### Cambiato
+- **Il blocco di sicurezza sugli indirizzi** (gli endpoint dei metadati cloud) si controlla per tutte e due le richieste dell'elenco
+- **`connection_timeout` di `remote_servers.yaml` ora vale** per la richiesta dell'elenco (10 secondi di serie, come prima). Era letto e non usato
+- L'indirizzo del server si legge togliendo solo il «/v1» finale (prima si toglieva ogni «/v1» trovato nell'indirizzo)
+- `get_remote_ollama_models` resta, come alias di `get_remote_models`
+- Versione 1.20.0 (`config/constants.py`, `pyproject.toml`); il banner «✨ Novità» presenta il menu dei modelli
+
+### Limiti
+- **Il primo caricamento si aspetta guardando i tre pallini.** Un `llama-server` a più modelli carica il modello alla prima domanda e lo scarica dopo un po' che è fermo: la prima risposta arriva dopo il caricamento, e intanto la chat mostra solo i pallini, senza dire che il server sta caricando. Misurato dall'app sulla mia workstation (Quadro P6000, 24 GB, 09/12/2026, una prova per modello): prima risposta dopo 17,6 secondi con Qwen4 35B, 7,6 con Gemma 4 12B, 10,8 con Inkling 2 Mini; a modello caldo, da 1 a 8 secondi. Una volta, con il server occupato da un'altra richiesta, i pallini sono rimasti 113 secondi. La domanda non va persa: l'app aspetta fino a dieci minuti
+- **Il testo del ragionamento non si vede.** Un modello che ragiona lo manda in un campo a parte (`reasoning_content`), che l'app non mostra: si vedono i pallini finché non arriva la risposta. L'interruttore «🧠 Ragionamento del modello» arriva anche al `llama-server`, ma ogni modello lo intende a modo suo: Qwen4 lo rispetta; **Gemma 4 lo tratta come acceso o spento** (con «Spento» non ragiona, con «Basso» e con «Alto» ha ragionato allo stesso modo: circa 2.000 token e da 25 a 38 secondi prima della risposta, su un conto in tre passaggi)
+- **Le immagini: questi modelli non sono riconosciuti come «Vision».** L'app decide dal nome (LLaVA, Moondream, Granite Vision…), e in nomi come `unsloth/gemma-4-12b-it-GGUF:Q8_K_XL` non c'è niente che lo dica, anche se il modello le immagini le accetta: le immagini allegate vengono ignorate, con l'avviso di sempre
+- **Cambiando server, il menu resta quello del server di prima** finché non si preme «Aggiorna modelli» (era già così). Con due tipi di server si nota di più: un nome di Ollama mandato al `llama-server` torna indietro con «model '…' not found», accanto alla domanda
+- **Niente chiave, niente protezione:** un `llama-server` aperto sulla rete di casa senza chiave risponde a chiunque sia in quella rete, come Ollama. L'app non scarica e non cancella modelli dal server
+- Provato con `llama-server` (llama.cpp) e con Ollama. LM Studio e vLLM usano lo stesso elenco (`/v1/models`), ma non li ho provati
+
+### Test
+- `tests/test_remote_models.py` (32), con il server finto di `tests/fakes_http.py`: Ollama che risponde a `/api/tags` con una chiamata sola, anche senza modelli; il 404 che porta a `/v1/models`; un `/api/tags` che non è di Ollama; il server spento (una richiesta sola) e il tempo scaduto; la risposta malformata; la chiave mandata, rifiutata e mancante; l'indirizzo bloccato, e il blocco controllato anche per la seconda richiesta; la sidebar (il menu, il numero, la scelta che resta, la riga del perché, la chiave passata); i nomi con «/» e «:» che non diventano nomi di file (conversazioni, esportazioni, ZIP); la destinazione «in casa»; i tre nomi non riconosciuti come Vision
+- La suite: 578 test, verdi con il limite di 1024 file aperti
+
+### Documentazione
+- Manuale (intestazione, Cap. 6.3, 12.2, 12.4, 13.1, Appendice A e B), README (novità, i file di test sono 38), `ROADMAP.md` (la 1.20.0)
+
+---
 ## [1.19.1] — 2026-12-08
 
 I PDF senza testo si vedono, e la sorgente nuova aggiorna (giro 17). Un PDF fatto di sole immagini, come una scansione, dà zero caratteri: non entrava nell'indice e l'app non lo diceva, nel pannello c'era solo un documento in meno. E il pulsante di «Indicizza una sorgente nuova», su una cartella che aveva già un indice, lo rifaceva sempre per intero: sul vault su cui lavoro sono due ore.
