@@ -1,69 +1,134 @@
 # remote_servers.yaml
-# Configurazione server LLM remoti per DeepAiUG
+# I server di modelli della tua rete, per «Remote host» — DeepAiUG
 # ============================================================================
-# Questo file permette di configurare server Ollama remoti predefiniti
-# per semplificare la connessione e il recupero dei modelli disponibili.
+# A CHE COSA SERVE
+#   Nella sidebar, «⚙️ Configurazione» → Tipo connessione «Remote host» mostra
+#   il menu «Server» con le voci scritte qui sotto. Scegli una voce, premi
+#   «🔄 Aggiorna modelli» e il menu «Modello» si riempie con i modelli di quel
+#   server. Senza questo file l'app funziona lo stesso: al posto del menu c'è
+#   il campo «Host», dove l'indirizzo si scrive a mano.
+#
+# ⚠️ GLI INDIRIZZI QUI SOTTO SONO QUELLI DELLA RETE DI CASA DI CHI HA SCRITTO
+#   L'APP (Gilles): sono un esempio vero, ma a casa tua non rispondono.
+#   Cambiali con quelli delle tue macchine, o cancella le voci che non ti
+#   servono. Gli aggiornamenti dell'app non toccano questo file.
+#
+# I DUE TIPI DI SERVER
+#   L'app li riconosce da sola quando premi «🔄 Aggiorna modelli»: non c'è un
+#   campo per dirlo.
+#   - Ollama: di solito sulla porta 11434. I nomi dei modelli sono quelli di
+#     Ollama (llama3.2:latest, gpt-oss:20b).
+#   - Un server compatibile con OpenAI: llama-server di llama.cpp (di solito
+#     porta 8080), LM Studio (di solito 1234), vLLM (di solito 8000). I nomi
+#     dei modelli sono quelli che dà il server; con llama-server sono quelli
+#     di Hugging Face, con «/» e «:» (unsloth/Qwen4-35B-A3B-GGUF:Q4_K_M).
+#     Provato con llama-server; LM Studio e vLLM non sono provati.
+#   Sulla stessa macchina possono girare tutti e due, su porte diverse: sono
+#   due voci, come qui sotto per la Precision e per la DGX.
+#   Per accendere un llama-server a più modelli c'è un esempio provato nella
+#   cartella examples/llama-server/ del repository su GitHub.
+#
+# I CAMPI DI UNA VOCE
+#   la chiave    (es. precision_ollama) un nome tuo, senza spazi: serve solo
+#                a questo file e a «default_server»
+#   name         il nome che compare nel menu «Server»
+#                Metti davanti ciò che distingue la voce (qui il tipo di
+#                server): a menu chiuso la sidebar mostra solo l'inizio
+#                del nome, e il resto si legge tagliato.
+#   icon         un'emoji davanti al nome (se manca: 🖥️)
+#   host         l'indirizzo IP della macchina, o il suo nome in rete
+#                (se manca: localhost)
+#   port         la porta del server (se manca: 11434)
+#   description  una riga che compare sotto il menu quando scegli la voce:
+#                di' che cosa c'è dietro e su che macchina
+#   L'app chiama sempre http://<host>:<port>/v1
+#
+# PER AGGIUNGERE UN TUO SERVER
+#   Copia una voce intera (dalla chiave a «description»), cambia la chiave,
+#   il nome, l'indirizzo e la porta. Attenzione ai rientri: due spazi per la
+#   chiave, quattro per i campi, mai il tasto Tab. Poi riavvia l'app.
 # ============================================================================
 
-# Modalità selezione server:
-# - "fixed": Solo il default_server, nessuna scelta utente
-# - "selectable": L'utente sceglie dalla lista predefinita
-# - "custom_allowed": Lista + possibilità di inserire IP manuale (consigliato)
+# Come si sceglie il server nella sidebar:
+# - "fixed":          solo il default_server, senza menu
+# - "selectable":     il menu «Server» con le voci di questo file
+# - "custom_allowed": il menu, più «✏️ Inserisci manualmente...» per scrivere
+#                     un indirizzo che qui non c'è (consigliato)
 mode: "custom_allowed"
 
-# Server predefinito (usato se mode=fixed o come default in selectable)
-default_server: "proxmox_p6000"
+# Il server già scelto quando apri «Remote host» (in "fixed" è l'unico).
+# È la chiave di una voce qui sotto. Se manca o è sbagliata: la prima voce.
+default_server: "dgx_ollama"
 
-# Lista server disponibili
 servers:
-  proxmox_p6000:
-    name: "Proxmox P6000 24GB"
+  # ── Precision 5820: una workstation con una scheda NVIDIA da 24 GB ────────
+  precision_ollama:
+    name: "Ollama · P6000"
     icon: "🚀"
-    host: "192.168.1.10"
+    host: "192.168.1.21"
     port: 11434
-    description: "Ollama LXC Container — NVIDIA Quadro P6000 24GB VRAM, 32GB RAM"
+    description: "Ollama — Dell Precision 5820, Ubuntu, NVIDIA Quadro P6000 24 GB"
 
-  dopey:
-    name: "Dopey 8GB"
-    icon: "🤖"
-    host: "192.168.1.151"
-    port: 11434
-    description: "Jetson Nano 8GB — modelli leggeri e veloci"
+  precision_unsloth:
+    name: "Unsloth · P6000"
+    icon: "🦙"
+    host: "192.168.1.21"
+    port: 8080
+    description: "llama-server a più modelli, con i GGUF di Unsloth — la stessa Precision 5820 (un modello alla volta sulla scheda)"
 
-  dgx_msi:
-    name: "DGX-msi"
+  # ── DGX-msi: MSI EdgeXpert (DGX Spark), 128 GB di memoria unificata ───────
+  dgx_ollama:
+    name: "Ollama · DGX"
     icon: "🧠"
     host: "192.168.1.227"
     port: 11434
-    description: "MSI EdgeXpert (DGX Spark) — GB10 Grace Blackwell, 128 GB di memoria unificata"
+    description: "Ollama — MSI EdgeXpert (DGX Spark), GB10 Grace Blackwell, 128 GB di memoria unificata"
 
-  # ── Esempi di configurazione ──────────────────────────────────────────────
+  dgx_unsloth:
+    name: "Unsloth · DGX"
+    icon: "🦙"
+    host: "192.168.1.227"
+    port: 8080
+    description: "llama-server a più modelli, con i GGUF di Unsloth — la stessa DGX-msi"
+
+  # ── Dopey: un Jetson, per i modelli piccoli ───────────────────────────────
+  dopey:
+    name: "Ollama · Dopey"
+    icon: "🤖"
+    host: "192.168.1.151"
+    port: 11434
+    description: "Ollama — Jetson Nano 8 GB, modelli leggeri e veloci"
+
+  # ── Altri esempi (togli il «#» davanti alle righe per usarli) ─────────────
   #
-  # esempio_server:
-  #   name: "Server Esempio"
+  # Una macchina chiamata per nome invece che per indirizzo: comodo se il
+  # router le cambia l'indirizzo. Il nome deve risolversi dal computer dove
+  # gira l'app; se non si risolve, l'app tratta la destinazione come «fuori
+  # casa» e blocca Knowledge Base e allegati.
+  #
+  # dgx_per_nome:
+  #   name: "Ollama · DGX (per nome)"
+  #   icon: "🧠"
+  #   host: "edgexpert-2d4a.local"
+  #   port: 11434
+  #   description: "Ollama — la stessa DGX-msi, chiamata con il nome di rete"
+  #
+  # Un altro server compatibile con OpenAI (non provato con l'app):
+  #
+  # lm_studio:
+  #   name: "LM Studio"
   #   icon: "🖥️"
   #   host: "192.168.1.100"
-  #   port: 11434
-  #   description: "Server Ollama esempio - modifica questo file per i tuoi server"
-  #
-  # server_lab:
-  #   name: "Lab Server"
-  #   icon: "🔬"
-  #   host: "192.168.1.200"
-  #   port: 11434
-  #   description: "Server del laboratorio AI"
-  #
-  # server_production:
-  #   name: "Production Server"
-  #   icon: "🚀"
-  #   host: "10.0.0.50"
-  #   port: 11434
-  #   description: "Server di produzione"
+  #   port: 1234
+  #   description: "LM Studio — API compatibile con OpenAI"
 
-# Impostazioni avanzate
+# Impostazioni
 settings:
-  # Timeout connessione (secondi)
+  # Quanti secondi aspettare l'elenco dei modelli quando premi
+  # «🔄 Aggiorna modelli». Se il server non risponde in tempo, la sidebar lo
+  # dice e il nome del modello si può scrivere a mano.
   connection_timeout: 10
 
-  # Mostra bottone "🔄 Aggiorna modelli" per recuperare lista modelli dal server
+  # true: mostra «🔄 Aggiorna modelli» e il menu «Modello».
+  # false: niente pulsante, il nome del modello si scrive sempre a mano.
   show_refresh_button: true

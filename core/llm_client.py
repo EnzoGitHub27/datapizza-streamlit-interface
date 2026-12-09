@@ -3,7 +3,8 @@
 # ============================================================================
 
 import subprocess
-from typing import List, Any, Optional
+from typing import List, Any, Dict, Optional
+from urllib.parse import urlparse
 
 import requests
 
@@ -50,46 +51,131 @@ def get_local_ollama_models() -> List[str]:
         return []
 
 
-def get_remote_ollama_models(base_url: str) -> List[str]:
-    """
-    Recupera lista modelli Ollama da server remoto via API HTTP.
+# 🆕 v1.20.0 — l'elenco dei modelli di un Remote host, anche se non è Ollama.
+# Prima /api/tags (Ollama: una chiamata sola, come dalla 1.4.0); se il server
+# non è Ollama (404, un altro codice, una risposta che non è l'elenco di
+# Ollama), /v1/models, che è l'elenco di un server compatibile con OpenAI
+# (llama-server, LM Studio, vLLM): {"data": [{"id": "..."}]}.
+MODELS_TIMEOUT_S = 10
+_MANUAL_HINT = "Scrivi il nome del modello a mano."
 
-    Chiama l'endpoint /api/tags del server Ollama remoto per ottenere
-    la lista dei modelli disponibili.
+
+def _server_root(base_url: str) -> str:
+    """L'indirizzo del server senza il «/v1» finale."""
+    root = (base_url or "").strip().rstrip("/")
+    if root.endswith("/v1"):
+        root = root[:-3].rstrip("/")
+    return root
+
+
+def _host_label(url: str) -> str:
+    try:
+        return urlparse(url).netloc or url
+    except Exception:
+        return url
+
+
+def _names_from(data: Any, list_key: str, name_key: str) -> Optional[List[str]]:
+    """I nomi dell'elenco, o None se la risposta non ha la forma attesa."""
+    if not isinstance(data, dict) or not isinstance(data.get(list_key), list):
+        return None
+    names = []
+    for item in data[list_key]:
+        if isinstance(item, dict) and isinstance(item.get(name_key), str) and item[name_key]:
+            names.append(item[name_key])
+    return names
+
+
+def fetch_remote_models(
+    base_url: str,
+    api_key: str = "",
+    timeout: float = MODELS_TIMEOUT_S,
+    session: Any = None,
+) -> Dict[str, Any]:
+    """
+    Chiede l'elenco dei modelli a un Remote host (v1.20.0).
 
     Args:
         base_url: URL completo del server (es. "http://192.168.1.10:11434/v1")
+        api_key: la chiave del server, se ne ha una («Authorization: Bearer …»)
+        timeout: secondi d'attesa per ogni chiamata
+        session: chi fa le richieste (requests di serie; nei test, una finta)
 
     Returns:
-        Lista di nomi modelli disponibili sul server remoto
+        {"models": [...], "kind": "ollama" | "openai" | "", "error": "..."}
+        «error» è una riga per l'utente, vuota se l'elenco è arrivato.
+        Non solleva eccezioni.
     """
-    try:
-        # Rimuovi /v1 se presente, aggiungi /api/tags
-        api_url = base_url.replace("/v1", "").rstrip("/") + "/api/tags"
+    http = session or requests
+    root = _server_root(base_url)
+    where = _host_label(root)
+    kwargs: Dict[str, Any] = {"timeout": timeout}
+    if api_key:
+        kwargs["headers"] = {"Authorization": f"Bearer {api_key}"}
 
-        # H1b: blocco SSRF verso endpoint metadati cloud (link-local)
-        blocked, reason = is_blocked(api_url)
+    def fail(reason: str) -> Dict[str, Any]:
+        return {"models": [], "kind": "",
+                "error": f"Elenco dei modelli non disponibile: {reason}. {_MANUAL_HINT}"}
+
+    steps = (
+        ("ollama", root + "/api/tags", "models", "name"),
+        ("openai", root + "/v1/models", "data", "id"),
+    )
+    codes = []
+    for kind, url, list_key, name_key in steps:
+        # H1b: blocco SSRF verso endpoint metadati cloud, per ogni chiamata
+        blocked, reason = is_blocked(url)
         if blocked:
-            print(f"⚠️ Richiesta non eseguita verso {api_url}: {reason}")
-            return []
+            print(f"⚠️ Richiesta non eseguita verso {url}: {reason}")
+            return fail(f"indirizzo bloccato per sicurezza ({reason})")
+        try:
+            response = http.get(url, **kwargs)
+        except requests.Timeout:
+            return fail(f"{where} non ha risposto entro {timeout:g} secondi")
+        except requests.RequestException as e:
+            # server spento o indirizzo sbagliato: la seconda chiamata
+            # andrebbe allo stesso posto, non si fa
+            print(f"⚠️ Errore recupero modelli remoti da {base_url}: {e}")
+            return fail(f"{where} non risponde (server spento o indirizzo sbagliato)")
 
-        response = requests.get(api_url, timeout=10)
-        response.raise_for_status()
+        names = None
+        if response.status_code == 200:
+            try:
+                names = _names_from(response.json(), list_key, name_key)
+            except Exception:
+                names = None
+        if names is not None:
+            if not names:
+                return {"models": [], "kind": kind,
+                        "error": f"Il server {where} risponde, ma non elenca nessun modello. "
+                                 f"{_MANUAL_HINT}"}
+            return {"models": names, "kind": kind, "error": ""}
+        codes.append(response.status_code)
 
-        data = response.json()
-        models = []
+    refused = next((c for c in codes if c in (401, 403)), None)
+    if refused:
+        if api_key:
+            return fail(f"{where} ha rifiutato la chiave ({refused})")
+        return fail(f"{where} chiede una chiave ({refused}): scrivila in «API Key»")
+    if codes[-1] == 200:
+        return fail(f"{where} ha risposto a /v1/models con un elenco che non si legge")
+    return fail(
+        f"{where} ha risposto {codes[0]} a /api/tags e {codes[1]} a /v1/models: "
+        "non è Ollama né un server compatibile con OpenAI, o l'indirizzo è sbagliato"
+    )
 
-        # L'API Ollama ritorna: {"models": [{"name": "llama3.2:latest", ...}, ...]}
-        for model_info in data.get("models", []):
-            model_name = model_info.get("name", "")
-            if model_name:
-                models.append(model_name)
 
-        return models
+def get_remote_models(base_url: str, api_key: str = "") -> List[str]:
+    """
+    I nomi dei modelli di un Remote host: Ollama (/api/tags) o un server
+    compatibile con OpenAI (/v1/models). Lista vuota se l'elenco non arriva.
+    """
+    return fetch_remote_models(base_url, api_key)["models"]
 
-    except Exception as e:
-        print(f"⚠️ Errore recupero modelli remoti da {base_url}: {e}")
-        return []
+
+def get_remote_ollama_models(base_url: str) -> List[str]:
+    """Il nome di prima della 1.20.0: vale get_remote_models."""
+    return get_remote_models(base_url)
 
 
 # 🧠 v1.16.2 — il ragionamento del modello (solo in casa: Local e Remote host).

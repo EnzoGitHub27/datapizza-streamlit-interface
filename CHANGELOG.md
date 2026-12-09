@@ -9,6 +9,50 @@ e il progetto aderisce a [Semantic Versioning](https://semver.org/lang/it/).
 ## [Unreleased]
 
 ---
+## [1.20.0] — 2026-12-09
+
+Il menu dei modelli anche per un server che non è Ollama (giro 18). «Remote host» parla da sempre il protocollo di OpenAI, quindi la chat funzionava già con un `llama-server` di llama.cpp: bastava scrivere a mano il nome del modello. Ma l'elenco dei modelli l'app lo chiedeva solo a Ollama: con un altro server «🔄 Aggiorna modelli» non trovava niente, senza dire perché, e un nome come `unsloth/Qwen4-35B-A3B-GGUF:Q4_K_M` andava scritto lettera per lettera.
+
+> **Con Ollama non cambia niente:** stessa richiesta, stesso elenco, nessuna richiesta in più. E in `remote_servers.yaml` non serve un campo nuovo: l'app capisce da sola che server ha davanti, basta una voce con l'indirizzo e la porta.
+
+> **Il tuo `remote_servers.yaml` resta com'è:** gli aggiornamenti non lo toccano. Le voci nuove della repo sono un esempio da copiare.
+
+### Aggiunto
+- **«🔄 Aggiorna modelli» chiede l'elenco anche a un server compatibile con OpenAI** (`core/llm_client.py`: `fetch_remote_models`, `get_remote_models`). Prima chiede `/api/tags`, come sempre; se il server non è Ollama (risponde 404, un altro codice, o qualcosa che non è l'elenco di Ollama) chiede `/v1/models` e prende i nomi dal campo `id`. Il menu «Modello», il numero accanto e la scelta che resta dopo un altro «Aggiorna» sono quelli di prima. Provato con il `llama-server` di llama.cpp a più modelli (tre modelli GGUF, porta 8080) e con l'Ollama della stessa macchina
+- **Se l'elenco non arriva, la sidebar dice perché**, in una riga sotto il pulsante: «Elenco dei modelli non disponibile: 192.168.1.21:8099 non ha risposto entro 10 secondi. Scrivi il nome del modello a mano.» Distingue il server che non risponde (spento o indirizzo sbagliato), il tempo scaduto, la chiave rifiutata o mancante (401, 403), l'indirizzo bloccato, la risposta che non si legge e il server che risponde senza modelli. Prima il motivo finiva solo nel terminale. Il campo «Modello» resta da scrivere a mano, come prima
+- **La chiave del campo «API Key (opzionale)» parte anche con la richiesta dell'elenco** («Authorization: Bearer …»). Prima l'elenco non la mandava: con un server protetto da chiave la chat funzionava e il menu no
+- **`remote_servers.yaml` con cinque server veri come esempio**, al posto della «Proxmox P6000»: due macchine, ciascuna con Ollama (porta 11434) e con un `llama-server` a più modelli (porta 8080), più un Jetson. Sono i server della mia rete di casa: gli indirizzi vanno cambiati con i propri. Nel menu «Server» si passa da uno all'altro senza scrivere indirizzi né porte. I commenti del file sono riscritti per chi lo apre la prima volta: a che cosa serve, i due tipi di server, che cosa vuol dire ogni campo, come si aggiunge un server
+- **`examples/llama-server/`**: il preset e il servizio di systemd di un `llama-server` a più modelli, quelli in uso sulla mia workstation, con un `LEGGIMI.md` (a che cosa serve, i tre comandi per accenderlo, la porta aperta solo alla rete di casa)
+- Commenti per chi apre il file la prima volta anche in `cloud_models.yaml` e `wiki_sources.yaml` (solo commenti)
+
+### Cambiato
+- **Il menu dei modelli segue il server scelto** (`ui/sidebar/llm_config.py`). Fino alla 1.19.1, cambiando server senza premere «Aggiorna modelli», il menu restava quello del server di prima, e un nome di Ollama poteva partire verso un altro server. Ora ogni server ha il suo elenco: scegliendone uno non ancora interrogato il menu non c'è, e una riga dice «👆 Premi «🔄 Aggiorna modelli» per vedere i modelli di questo server.»; tornando a un server già interrogato nella stessa sessione si ritrovano l'elenco e il modello scelto lì, senza premere di nuovo. Lo stesso per il nome scritto a mano e per la riga di un elenco non arrivato. L'app non chiede l'elenco da sola quando si cambia server: con un server spento la pagina resterebbe ferma fino a 10 secondi a ogni scelta
+- **Il menu «Server» parte dal `default_server`** anche nelle modalità `selectable` e `custom_allowed`: prima partiva sempre dalla prima voce del file, e `default_server` valeva solo in `fixed`
+- Il campo «Host» di «Inserisci manualmente» propone `http://192.168.1.100:11434/v1`, un indirizzo d'esempio (prima quello di una mia macchina che non c'è più)
+- **Il campo «Modello» di «Remote host», quando si scrive a mano, parte vuoto**, con il suggerimento «scrivi qui il nome» (prima proponeva `llama3.2`, che su un `llama-server` non c'è e dava «model 'llama3.2' not found» alla prima domanda). Senza un modello la domanda non parte: resta nella casella e la pagina dice «❌ Scegli un modello: premi «🔄 Aggiorna modelli» o scrivi il nome.» Il campo di «Local (Ollama)» non cambia
+- **Il blocco di sicurezza sugli indirizzi** (gli endpoint dei metadati cloud) si controlla per tutte e due le richieste dell'elenco
+- **`connection_timeout` di `remote_servers.yaml` ora vale** per la richiesta dell'elenco (10 secondi di serie, come prima). Era letto e non usato
+- L'indirizzo del server si legge togliendo solo il «/v1» finale (prima si toglieva ogni «/v1» trovato nell'indirizzo)
+- `get_remote_ollama_models` resta, come alias di `get_remote_models`
+- Versione 1.20.0 (`config/constants.py`, `pyproject.toml`); il banner «✨ Novità» presenta il menu dei modelli
+
+### Limiti
+- **Il primo caricamento si aspetta guardando i tre pallini.** Un `llama-server` a più modelli carica il modello alla prima domanda e lo scarica dopo un po' che è fermo: la prima risposta arriva dopo il caricamento, e intanto la chat mostra solo i pallini, senza dire che il server sta caricando. Misurato dall'app sulla mia workstation (Quadro P6000, 24 GB, 09/12/2026, una prova per modello): prima risposta dopo 17,6 secondi con Qwen4 35B, 7,6 con Gemma 4 12B, 10,8 con Inkling 2 Mini; a modello caldo, da 1 a 8 secondi. Una volta, con il server occupato da un'altra richiesta, i pallini sono rimasti 113 secondi. La domanda non va persa: l'app aspetta fino a dieci minuti
+- **Il testo del ragionamento non si vede.** Un modello che ragiona lo manda in un campo a parte (`reasoning_content`), che l'app non mostra: si vedono i pallini finché non arriva la risposta. L'interruttore «🧠 Ragionamento del modello» arriva anche al `llama-server`, ma ogni modello lo intende a modo suo: Qwen4 lo rispetta; **Gemma 4 lo tratta come acceso o spento** (con «Spento» non ragiona, con «Basso» e con «Alto» ha ragionato allo stesso modo: circa 2.000 token e da 25 a 38 secondi prima della risposta, su un conto in tre passaggi)
+- **Le immagini: questi modelli non sono riconosciuti come «Vision».** L'app decide dal nome (LLaVA, Moondream, Granite Vision…), e in nomi come `unsloth/gemma-4-12b-it-GGUF:Q8_K_XL` non c'è niente che lo dica, anche se il modello le immagini le accetta: le immagini allegate vengono ignorate, con l'avviso di sempre
+- **L'elenco di un server si chiede a mano, una volta per sessione:** scelto un server nuovo va premuto «Aggiorna modelli». Gli elenchi e le scelte si ricordano finché la pagina è aperta: ricaricandola si riparte da capo
+- **Nella sidebar stretta i nomi del menu «Server» si leggono tagliati** quando il menu è chiuso: per questo le voci d'esempio hanno nomi corti, con il tipo di server davanti: «Ollama · DGX» e «Unsloth · DGX» si leggono intere, le altre quasi («Ollama · P60…», «Unsloth · P6…», «Ollama · Dop…») e si distinguono. Il nome intero si legge aprendo il menu; che cosa c'è dietro lo dice la descrizione sotto
+- **Niente chiave, niente protezione:** un `llama-server` aperto sulla rete di casa senza chiave risponde a chiunque sia in quella rete, come Ollama. L'app non scarica e non cancella modelli dal server
+- Provato con `llama-server` (llama.cpp) e con Ollama. LM Studio e vLLM usano lo stesso elenco (`/v1/models`), ma non li ho provati
+
+### Test
+- `tests/test_remote_models.py` (44), con il server finto di `tests/fakes_http.py`: Ollama che risponde a `/api/tags` con una chiamata sola, anche senza modelli; il 404 che porta a `/v1/models`; un `/api/tags` che non è di Ollama; il server spento (una richiesta sola) e il tempo scaduto; la risposta malformata; la chiave mandata, rifiutata e mancante; l'indirizzo bloccato, e il blocco controllato anche per la seconda richiesta; la sidebar (il menu, il numero, la scelta che resta, la riga del perché, la chiave passata); i nomi con «/» e «:» che non diventano nomi di file (conversazioni, esportazioni, ZIP); la destinazione «in casa»; i tre nomi non riconosciuti come Vision; il file dei server della repo che dà le cinque voci; il menu «Server» che parte dal `default_server` e non chiede niente da solo; il menu dei modelli al cambio di server, al ritorno e con un server spento; il modello scelto o scritto a mano che non resta quello di un altro server; il campo «Modello» che parte vuoto, ricorda il nome scritto e, senza modello, non fa partire la domanda (l'app intera, con il client del modello finto)
+- La suite: 590 test, verdi con il limite di 1024 file aperti
+
+### Documentazione
+- Manuale (intestazione; il Cap. 6.3 riscritto intorno alle voci dei server; Cap. 12.2, 12.4, 13.1, Appendice A e B), README (novità, i file di test sono 38, la cartella `examples/llama-server/`), `ROADMAP.md` (la 1.20.0)
+
+---
 ## [1.19.1] — 2026-12-08
 
 I PDF senza testo si vedono, e la sorgente nuova aggiorna (giro 17). Un PDF fatto di sole immagini, come una scansione, dà zero caratteri: non entrava nell'indice e l'app non lo diceva, nel pannello c'era solo un documento in meno. E il pulsante di «Indicizza una sorgente nuova», su una cartella che aveva già un indice, lo rifaceva sempre per intero: sul vault su cui lavoro sono due ore.

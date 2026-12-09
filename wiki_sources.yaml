@@ -3,6 +3,17 @@
 # ============================================================================
 # Questo file configura le sorgenti documentali disponibili nell'interfaccia.
 # Supporta: MediaWiki, DokuWiki, Cartella Locale
+#
+# A CHE COSA SERVE
+#   Nel pannello «📚 Knowledge Base» della sidebar, «➕ Indicizza una sorgente
+#   nuova» → «Seleziona sorgente» mostra le voci scritte qui sotto. Una
+#   cartella del computer o un vault si possono indicizzare anche senza
+#   questo file, scrivendo il percorso nel pannello.
+#
+# ⚠️ LE SORGENTI QUI SOTTO SONO ESEMPI (indirizzi inventati, più alcune wiki
+#   pubbliche per provare): cambiale con le tue, o cancella quelle che non
+#   ti servono. Attenzione ai rientri: solo spazi, mai il tasto Tab.
+#   Gli aggiornamenti dell'app non toccano questo file.
 # 
 # MODALITÀ DISPONIBILI:
 # - fixed: Solo le sorgenti configurate, nessuna scelta utente
