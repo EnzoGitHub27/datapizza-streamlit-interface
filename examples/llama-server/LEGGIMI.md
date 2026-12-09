@@ -52,7 +52,7 @@ Deve rispondere con l'elenco dei modelli.
 
 ## Nella Interface
 
-In `remote_servers.yaml` una voce con l'indirizzo della macchina e `port: 8080` (c'è già un esempio: «Unsloth · Precision P6000»). Poi «⚙️ Configurazione» → «Remote host» → scegli la voce → «🔄 Aggiorna modelli».
+In `remote_servers.yaml` una voce con l'indirizzo della macchina e `port: 8080` (c'è già un esempio: «Unsloth · P6000»). Poi «⚙️ Configurazione» → «Remote host» → scegli la voce → «🔄 Aggiorna modelli».
 
 ## Da sapere
 

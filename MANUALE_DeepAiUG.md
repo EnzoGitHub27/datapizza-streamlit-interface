@@ -320,13 +320,13 @@ mode: "custom_allowed"        # "fixed" | "selectable" | "custom_allowed"
 default_server: "dgx_ollama"  # la voce già scelta quando apri «Remote host»
 servers:
   precision_ollama:           # la chiave: un nome tuo, senza spazi
-    name: "Ollama · Precision P6000"   # il nome nel menu «Server»
+    name: "Ollama · P6000"   # il nome nel menu «Server»
     icon: "🚀"                # se manca: 🖥️
     host: "192.168.1.21"      # indirizzo o nome della macchina; se manca: localhost
     port: 11434               # se manca: 11434
     description: "Ollama — Dell Precision 5820, Ubuntu, NVIDIA Quadro P6000 24 GB"
   precision_unsloth:          # la stessa macchina, l'altro server
-    name: "Unsloth · Precision P6000"
+    name: "Unsloth · P6000"
     icon: "🦙"
     host: "192.168.1.21"
     port: 8080                # llama-server a più modelli, con i GGUF di Unsloth
@@ -341,13 +341,13 @@ settings:
 
 | Voce nel menu | Indirizzo | Porta | Che cosa c'è dietro |
 |---|---|---|---|
-| 🚀 Ollama · Precision P6000 | `192.168.1.21` | 11434 | Ollama su una workstation con una scheda da 24 GB |
-| 🦙 Unsloth · Precision P6000 | `192.168.1.21` | 8080 | `llama-server` a più modelli, con i GGUF scaricati da Unsloth Studio |
-| 🧠 Ollama · DGX-msi | `192.168.1.227` | 11434 | Ollama su un MSI EdgeXpert (DGX Spark) |
-| 🦙 Unsloth · DGX-msi | `192.168.1.227` | 8080 | `llama-server` a più modelli sulla stessa macchina |
-| 🤖 Ollama · Dopey 8GB | `192.168.1.151` | 11434 | Ollama su un Jetson, per i modelli piccoli |
+| 🚀 Ollama · P6000 | `192.168.1.21` | 11434 | Ollama su una workstation con una scheda da 24 GB |
+| 🦙 Unsloth · P6000 | `192.168.1.21` | 8080 | `llama-server` a più modelli, con i GGUF scaricati da Unsloth Studio |
+| 🧠 Ollama · DGX | `192.168.1.227` | 11434 | Ollama su un MSI EdgeXpert (DGX Spark) |
+| 🦙 Unsloth · DGX | `192.168.1.227` | 8080 | `llama-server` a più modelli sulla stessa macchina |
+| 🤖 Ollama · Dopey | `192.168.1.151` | 11434 | Ollama su un Jetson, per i modelli piccoli |
 
-**I campi di una voce.** `name` è quello che si legge nel menu: metti davanti ciò che distingue la voce (nell'esempio, il tipo di server), perché a menu chiuso la sidebar mostra solo l'inizio del nome («Ollama · Pre…», «Unsloth · Pr…»); `description` compare sotto il menu quando la voce è scelta, ed è il posto giusto per dire che cosa c'è dietro e su che macchina; `host` e `port` fanno l'indirizzo, che l'app chiama sempre come `http://<host>:<port>/v1`. `host` può essere un nome invece di un indirizzo (per esempio `edgexpert-2d4a.local`): deve risolversi dal computer dove gira l'app, altrimenti la destinazione conta come «fuori casa» e Knowledge Base e allegati sono bloccati (Cap. 21.4).
+**I campi di una voce.** `name` è quello che si legge nel menu: metti davanti ciò che distingue la voce (nell'esempio, il tipo di server), perché a menu chiuso la sidebar mostra solo l'inizio del nome («Ollama · P60…», «Unsloth · P6…»); `description` compare sotto il menu quando la voce è scelta, ed è il posto giusto per dire che cosa c'è dietro e su che macchina; `host` e `port` fanno l'indirizzo, che l'app chiama sempre come `http://<host>:<port>/v1`. `host` può essere un nome invece di un indirizzo (per esempio `edgexpert-2d4a.local`): deve risolversi dal computer dove gira l'app, altrimenti la destinazione conta come «fuori casa» e Knowledge Base e allegati sono bloccati (Cap. 21.4).
 
 **Per aggiungere un server.** Copia una voce intera, dalla chiave a `description`; cambia la chiave, il nome, l'indirizzo e la porta; riavvia l'app. I rientri contano: due spazi per la chiave, quattro per i campi, mai il tasto Tab. Gli aggiornamenti dell'app non toccano questo file (Cap. 4.1): le voci nuove della repo, in una copia già installata, non arrivano da sole.
 

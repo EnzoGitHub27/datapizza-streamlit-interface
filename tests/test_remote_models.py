@@ -369,11 +369,11 @@ DGX_UNSLOTH = "http://192.168.1.227:8080/v1"
 DOPEY = "http://192.168.1.151:11434/v1"
 
 VOCI = {
-    "🚀 Ollama · Precision P6000": PRECISION_OLLAMA,
-    "🦙 Unsloth · Precision P6000": PRECISION_UNSLOTH,
-    "🧠 Ollama · DGX-msi": DGX_OLLAMA,
-    "🦙 Unsloth · DGX-msi": DGX_UNSLOTH,
-    "🤖 Ollama · Dopey 8GB": DOPEY,
+    "🚀 Ollama · P6000": PRECISION_OLLAMA,
+    "🦙 Unsloth · P6000": PRECISION_UNSLOTH,
+    "🧠 Ollama · DGX": DGX_OLLAMA,
+    "🦙 Unsloth · DGX": DGX_UNSLOTH,
+    "🤖 Ollama · Dopey": DOPEY,
 }
 NOMI_DGX = ["qwen4:35b-a3b", "gpt-oss:120b", "gemma4:26b-a4b"]
 SPENTO = "Elenco dei modelli non disponibile: 192.168.1.227:8080 non risponde (server spento o indirizzo sbagliato). Scrivi il nome del modello a mano."
@@ -460,7 +460,7 @@ def test_server_menu_starts_from_default_and_asks_nothing(monkeypatch, mode):
     assert at.session_state["_out"]["base_url"] == DGX_OLLAMA  # default_server
     if mode == "custom_allowed":
         assert _server(at).options == list(VOCI) + ["✏️ Inserisci manualmente..."]
-        assert _server(at).value == "🧠 Ollama · DGX-msi"
+        assert _server(at).value == "🧠 Ollama · DGX"
     assert calls == []  # l'elenco si chiede solo con il pulsante
     assert _hint(at) and not _widget(at.sidebar.selectbox, "Modello")
     assert any("MSI EdgeXpert" in c.value for c in at.sidebar.caption)  # la description
@@ -476,7 +476,7 @@ def test_models_menu_follows_the_server(monkeypatch):
     assert at.session_state["_out"] == {"model": "gpt-oss:120b", "base_url": DGX_OLLAMA}
 
     # un altro server: i modelli della DGX non restano, e niente si chiede da solo
-    _choose_server(at, "🦙 Unsloth · Precision P6000")
+    _choose_server(at, "🦙 Unsloth · P6000")
     assert not _widget(at.sidebar.selectbox, "Modello")
     assert not at.sidebar.metric and _hint(at)
     assert at.session_state["_out"]["base_url"] == PRECISION_UNSLOTH
@@ -490,13 +490,13 @@ def test_models_menu_follows_the_server(monkeypatch):
     assert at.session_state["_out"]["model"] == NOMI[2]
 
     # ritorno alla DGX: l'elenco e la scelta di prima, senza un'altra richiesta
-    _choose_server(at, "🧠 Ollama · DGX-msi")
+    _choose_server(at, "🧠 Ollama · DGX")
     menu = _widget(at.sidebar.selectbox, "Modello")[0]
     assert menu.options == NOMI_DGX and menu.value == "gpt-oss:120b"
     assert at.session_state["_out"] == {"model": "gpt-oss:120b", "base_url": DGX_OLLAMA}
 
     # e di nuovo alla Precision: Gemma 4, quella scelta lì
-    _choose_server(at, "🦙 Unsloth · Precision P6000")
+    _choose_server(at, "🦙 Unsloth · P6000")
     assert _widget(at.sidebar.selectbox, "Modello")[0].value == NOMI[2]
     assert at.session_state["_out"]["model"] == NOMI[2]
     assert calls == [DGX_OLLAMA, PRECISION_UNSLOTH]
@@ -506,7 +506,7 @@ def test_server_off_keeps_its_line_and_the_other_keeps_its_list(monkeypatch):
     at, calls = _sidebar_with_servers(monkeypatch, {
         DGX_OLLAMA: OK_DGX, DGX_UNSLOTH: {"models": [], "kind": "", "error": SPENTO}})
     _refresh(at)
-    _choose_server(at, "🦙 Unsloth · DGX-msi")
+    _choose_server(at, "🦙 Unsloth · DGX")
     assert not at.sidebar.warning  # prima di chiedere non c'è nessun errore
     _refresh(at)
     assert [w.value for w in at.sidebar.warning] == [SPENTO]
@@ -515,12 +515,12 @@ def test_server_off_keeps_its_line_and_the_other_keeps_its_list(monkeypatch):
     assert typed.value == ""  # nessun nome proposto di serie
     typed.set_value("unsloth/gemma-4-26B-A4B-it-GGUF:Q4_K_M").run()
 
-    _choose_server(at, "🧠 Ollama · DGX-msi")  # l'altro ha ancora il suo elenco
+    _choose_server(at, "🧠 Ollama · DGX")  # l'altro ha ancora il suo elenco
     assert not at.sidebar.warning
     assert _widget(at.sidebar.selectbox, "Modello")[0].options == NOMI_DGX
     assert at.session_state["_out"]["model"] == NOMI_DGX[0]
 
-    _choose_server(at, "🦙 Unsloth · DGX-msi")  # la riga e il nome scritto si ritrovano
+    _choose_server(at, "🦙 Unsloth · DGX")  # la riga e il nome scritto si ritrovano
     assert [w.value for w in at.sidebar.warning] == [SPENTO]
     assert _widget(at.sidebar.text_input, "Modello")[0].value == "unsloth/gemma-4-26B-A4B-it-GGUF:Q4_K_M"
     assert calls == [DGX_OLLAMA, DGX_UNSLOTH]
@@ -530,9 +530,9 @@ def test_typed_name_does_not_follow_to_another_server(monkeypatch):
     at, _ = _sidebar_with_servers(monkeypatch, {})
     _widget(at.sidebar.text_input, "Modello")[0].set_value("qwen4:35b-a3b").run()
     assert at.session_state["_out"]["model"] == "qwen4:35b-a3b"
-    _choose_server(at, "🤖 Ollama · Dopey 8GB")
+    _choose_server(at, "🤖 Ollama · Dopey")
     assert at.session_state["_out"] == {"model": "", "base_url": DOPEY}
-    _choose_server(at, "🧠 Ollama · DGX-msi")
+    _choose_server(at, "🧠 Ollama · DGX")
     assert at.session_state["_out"]["model"] == "qwen4:35b-a3b"
 
 
@@ -550,7 +550,7 @@ SUGGERIMENTO = "scrivi qui il nome"
 @pytest.mark.parametrize("refresh_button", [True, False])
 def test_typed_model_starts_empty_with_a_hint_inside(monkeypatch, refresh_button):
     at, calls = _sidebar_with_servers(monkeypatch, {}, refresh_button=refresh_button)
-    _choose_server(at, "🦙 Unsloth · Precision P6000")
+    _choose_server(at, "🦙 Unsloth · P6000")
     typed = _widget(at.sidebar.text_input, "Modello")[0]
     assert typed.value == "" and typed.placeholder == SUGGERIMENTO
     assert at.session_state["_out"] == {"model": "", "base_url": PRECISION_UNSLOTH}
@@ -559,12 +559,12 @@ def test_typed_model_starts_empty_with_a_hint_inside(monkeypatch, refresh_button
 
 def test_typed_model_is_remembered_without_spaces_around(monkeypatch):
     at, _ = _sidebar_with_servers(monkeypatch, {})
-    _choose_server(at, "🦙 Unsloth · Precision P6000")
+    _choose_server(at, "🦙 Unsloth · P6000")
     _widget(at.sidebar.text_input, "Modello")[0].set_value("  " + NOMI[0] + " ").run()
     assert at.session_state["_out"]["model"] == NOMI[0]
-    _choose_server(at, "🤖 Ollama · Dopey 8GB")
+    _choose_server(at, "🤖 Ollama · Dopey")
     assert at.session_state["_out"]["model"] == ""
-    _choose_server(at, "🦙 Unsloth · Precision P6000")  # il nome scritto si ritrova
+    _choose_server(at, "🦙 Unsloth · P6000")  # il nome scritto si ritrova
     assert _widget(at.sidebar.text_input, "Modello")[0].value.strip() == NOMI[0]
     assert at.session_state["_out"]["model"] == NOMI[0]
 
