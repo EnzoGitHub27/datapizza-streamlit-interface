@@ -358,3 +358,184 @@ def test_vision_is_not_recognised_by_these_names(nome):
     Se un giorno si decide dal campo «input_modalities» di /v1/models, questo
     test va cambiato insieme al CHANGELOG."""
     assert is_vision_model(nome) is False
+
+
+# --- il seguito: le voci dei server e il menu che segue il server scelto -------------
+
+PRECISION_OLLAMA = "http://192.168.1.21:11434/v1"
+PRECISION_UNSLOTH = "http://192.168.1.21:8080/v1"
+DGX_OLLAMA = "http://192.168.1.227:11434/v1"
+DGX_UNSLOTH = "http://192.168.1.227:8080/v1"
+DOPEY = "http://192.168.1.151:11434/v1"
+
+VOCI = {
+    "🚀 Precision P6000 · Ollama": PRECISION_OLLAMA,
+    "🦙 Precision P6000 · Unsloth": PRECISION_UNSLOTH,
+    "🧠 DGX-msi · Ollama": DGX_OLLAMA,
+    "🦙 DGX-msi · Unsloth": DGX_UNSLOTH,
+    "🤖 Dopey 8GB": DOPEY,
+}
+NOMI_DGX = ["qwen4:35b-a3b", "gpt-oss:120b", "gemma4:26b-a4b"]
+SPENTO = "Elenco dei modelli non disponibile: 192.168.1.227:8080 non risponde (server spento o indirizzo sbagliato). Scrivi il nome del modello a mano."
+
+
+def test_repo_file_gives_the_five_servers():
+    from config.settings import (
+        get_available_remote_servers,
+        get_remote_server_mode,
+        get_remote_servers_settings,
+        load_remote_servers_config,
+    )
+
+    config = load_remote_servers_config()
+    servers = get_available_remote_servers(config)
+    got = {f"{s['icon']} {s['name']}": f"http://{s['host']}:{s['port']}/v1" for s in servers}
+    assert got == VOCI
+    assert list(got) == list(VOCI)  # nell'ordine del file
+    assert all(s["description"] for s in servers)
+    assert [s["id"] for s in servers] == [
+        "precision_ollama", "precision_unsloth", "dgx_ollama", "dgx_unsloth", "dopey"]
+    assert config["default_server"] == "dgx_ollama"
+    assert get_remote_server_mode(config) == "custom_allowed"
+    assert get_remote_servers_settings(config) == {
+        "connection_timeout": 10, "show_refresh_button": True}
+    assert not any("proxmox" in s["id"].lower() or "Proxmox" in s["name"] for s in servers)
+    for url in got.values():  # tutti in casa, nessuno bloccato
+        assert classify_destination("Remote host", "", url)["outside"] is False
+
+
+def _sidebar_with_servers(monkeypatch, by_url, mode="custom_allowed"):
+    """La sidebar su «Remote host» con il remote_servers.yaml della repo."""
+    from config.settings import load_remote_servers_config
+
+    config = dict(load_remote_servers_config())
+    config["mode"] = mode
+    calls = []
+
+    def fake_fetch(base_url, api_key="", timeout=10, session=None):
+        calls.append(base_url)
+        return by_url[base_url]
+
+    monkeypatch.setattr(core, "fetch_remote_models", fake_fetch)
+    monkeypatch.setattr("config.settings.load_remote_servers_config", lambda *a, **k: config)
+
+    def script():
+        import streamlit as st
+
+        from ui.sidebar.llm_config import render_llm_config
+
+        out = render_llm_config()
+        st.session_state["_out"] = {"model": out[3], "base_url": out[4]}
+
+    at = AppTest.from_function(script, default_timeout=30)
+    at.session_state["connection_type"] = "Remote host"
+    at.run()
+    assert not at.exception, at.exception
+    return at, calls
+
+
+def _server(at):
+    return _widget(at.sidebar.selectbox, "Server")[0]
+
+
+def _choose_server(at, label):
+    server = _server(at)
+    # «selectable» ha gli indici come valori, «custom_allowed» le etichette
+    server.set_value(label if label in server.options else list(VOCI).index(label)).run()
+    assert not at.exception, at.exception
+
+
+def _hint(at):
+    return [c.value for c in at.sidebar.caption if "Aggiorna modelli" in c.value]
+
+
+OK_DGX = {"models": NOMI_DGX, "kind": "ollama", "error": ""}
+OK_UNSLOTH = {"models": NOMI, "kind": "openai", "error": ""}
+
+
+@pytest.mark.parametrize("mode", ["custom_allowed", "selectable"])
+def test_server_menu_starts_from_default_and_asks_nothing(monkeypatch, mode):
+    at, calls = _sidebar_with_servers(monkeypatch, {}, mode=mode)
+    assert at.session_state["_out"]["base_url"] == DGX_OLLAMA  # default_server
+    if mode == "custom_allowed":
+        assert _server(at).options == list(VOCI) + ["✏️ Inserisci manualmente..."]
+        assert _server(at).value == "🧠 DGX-msi · Ollama"
+    assert calls == []  # l'elenco si chiede solo con il pulsante
+    assert _hint(at) and not _widget(at.sidebar.selectbox, "Modello")
+    assert any("MSI EdgeXpert" in c.value for c in at.sidebar.caption)  # la description
+
+
+def test_models_menu_follows_the_server(monkeypatch):
+    at, calls = _sidebar_with_servers(monkeypatch, {
+        DGX_OLLAMA: OK_DGX, PRECISION_UNSLOTH: OK_UNSLOTH})
+    _refresh(at)
+    menu = _widget(at.sidebar.selectbox, "Modello")[0]
+    assert menu.options == NOMI_DGX and not _hint(at)
+    menu.set_value("gpt-oss:120b").run()
+    assert at.session_state["_out"] == {"model": "gpt-oss:120b", "base_url": DGX_OLLAMA}
+
+    # un altro server: i modelli della DGX non restano, e niente si chiede da solo
+    _choose_server(at, "🦙 Precision P6000 · Unsloth")
+    assert not _widget(at.sidebar.selectbox, "Modello")
+    assert not at.sidebar.metric and _hint(at)
+    assert at.session_state["_out"]["base_url"] == PRECISION_UNSLOTH
+    assert at.session_state["_out"]["model"] not in NOMI_DGX
+    assert calls == [DGX_OLLAMA]
+
+    _refresh(at)
+    menu = _widget(at.sidebar.selectbox, "Modello")[0]
+    assert menu.options == NOMI and [m.value for m in at.sidebar.metric] == ["3"]
+    menu.set_value(NOMI[2]).run()
+    assert at.session_state["_out"]["model"] == NOMI[2]
+
+    # ritorno alla DGX: l'elenco e la scelta di prima, senza un'altra richiesta
+    _choose_server(at, "🧠 DGX-msi · Ollama")
+    menu = _widget(at.sidebar.selectbox, "Modello")[0]
+    assert menu.options == NOMI_DGX and menu.value == "gpt-oss:120b"
+    assert at.session_state["_out"] == {"model": "gpt-oss:120b", "base_url": DGX_OLLAMA}
+
+    # e di nuovo alla Precision: Gemma 4, quella scelta lì
+    _choose_server(at, "🦙 Precision P6000 · Unsloth")
+    assert _widget(at.sidebar.selectbox, "Modello")[0].value == NOMI[2]
+    assert at.session_state["_out"]["model"] == NOMI[2]
+    assert calls == [DGX_OLLAMA, PRECISION_UNSLOTH]
+
+
+def test_server_off_keeps_its_line_and_the_other_keeps_its_list(monkeypatch):
+    at, calls = _sidebar_with_servers(monkeypatch, {
+        DGX_OLLAMA: OK_DGX, DGX_UNSLOTH: {"models": [], "kind": "", "error": SPENTO}})
+    _refresh(at)
+    _choose_server(at, "🦙 DGX-msi · Unsloth")
+    assert not at.sidebar.warning  # prima di chiedere non c'è nessun errore
+    _refresh(at)
+    assert [w.value for w in at.sidebar.warning] == [SPENTO]
+    assert not _hint(at) and not _widget(at.sidebar.selectbox, "Modello")
+    typed = _widget(at.sidebar.text_input, "Modello")[0]
+    assert typed.value == "llama3.2"
+    typed.set_value("unsloth/gemma-4-26B-A4B-it-GGUF:Q4_K_M").run()
+
+    _choose_server(at, "🧠 DGX-msi · Ollama")  # l'altro ha ancora il suo elenco
+    assert not at.sidebar.warning
+    assert _widget(at.sidebar.selectbox, "Modello")[0].options == NOMI_DGX
+    assert at.session_state["_out"]["model"] == NOMI_DGX[0]
+
+    _choose_server(at, "🦙 DGX-msi · Unsloth")  # la riga e il nome scritto si ritrovano
+    assert [w.value for w in at.sidebar.warning] == [SPENTO]
+    assert _widget(at.sidebar.text_input, "Modello")[0].value == "unsloth/gemma-4-26B-A4B-it-GGUF:Q4_K_M"
+    assert calls == [DGX_OLLAMA, DGX_UNSLOTH]
+
+
+def test_typed_name_does_not_follow_to_another_server(monkeypatch):
+    at, _ = _sidebar_with_servers(monkeypatch, {})
+    _widget(at.sidebar.text_input, "Modello")[0].set_value("qwen4:35b-a3b").run()
+    assert at.session_state["_out"]["model"] == "qwen4:35b-a3b"
+    _choose_server(at, "🤖 Dopey 8GB")
+    assert at.session_state["_out"] == {"model": "llama3.2", "base_url": DOPEY}
+    _choose_server(at, "🧠 DGX-msi · Ollama")
+    assert at.session_state["_out"]["model"] == "qwen4:35b-a3b"
+
+
+def test_manual_host_proposes_an_example_address(monkeypatch):
+    at, _ = _sidebar_with_servers(monkeypatch, {})
+    _choose_server(at, "✏️ Inserisci manualmente...")
+    assert _widget(at.sidebar.text_input, "Host")[0].value == "http://192.168.1.100:11434/v1"
