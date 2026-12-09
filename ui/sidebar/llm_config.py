@@ -135,9 +135,12 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
 
             if servers:
                 server_options = [f"{s['icon']} {s['name']}" for s in servers]
+                # v1.20.0 — il menu parte dal default_server (prima: dalla prima voce)
+                default_id = remote_config.get("default_server")
                 selected_idx = container.selectbox(
                     "Server",
                     range(len(servers)),
+                    index=next((i for i, s in enumerate(servers) if s["id"] == default_id), 0),
                     format_func=lambda i: server_options[i]
                 )
                 selected_server = servers[selected_idx]
@@ -152,6 +155,7 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
         else:
             options = []
             server_map = {}
+            default_label = None
 
             # Se esiste YAML, aggiungi server configurati
             if remote_config:
@@ -161,6 +165,8 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
                     url = f"http://{s['host']}:{s['port']}/v1"
                     options.append(label)
                     server_map[label] = (url, s.get("description", ""))
+                    if s["id"] == remote_config.get("default_server"):
+                        default_label = label
 
             # Aggiungi opzione manuale
             manual_option = "✏️ Inserisci manualmente..."
@@ -170,7 +176,11 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
             if not options[:-1]:
                 selected_option = manual_option
             else:
-                selected_option = container.selectbox("Server", options)
+                # v1.20.0 — il menu parte dal default_server (prima: dalla prima voce)
+                selected_option = container.selectbox(
+                    "Server", options,
+                    index=options.index(default_label) if default_label in options else 0,
+                )
 
             # Se manuale, mostra text_input
             if selected_option == manual_option:
@@ -190,6 +200,18 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
         # Bottone refresh modelli + dropdown
         settings = get_remote_servers_settings(remote_config) if remote_config else {"show_refresh_button": True}
 
+        # 🆕 v1.20.0 — l'elenco dei modelli segue il server scelto. Per ogni
+        # indirizzo la sessione ricorda l'elenco, il modello scelto, il nome
+        # scritto a mano e, se l'elenco non è arrivato, il perché: cambiando
+        # server non restano i modelli di quello di prima, e tornando a un
+        # server già visto si ritrova tutto. L'elenco si chiede solo con il
+        # pulsante: scegliere un server spento non ferma la pagina.
+        by_url = st.session_state.setdefault("models_remote_by_url", {})
+        entry = by_url.get(base_url) or {}
+
+        def _remember(field: str, value: str) -> None:
+            by_url.setdefault(base_url, {})[field] = value
+
         if settings.get("show_refresh_button", True):
             col_r, col_c = container.columns([3, 1])
             with col_r:
@@ -199,38 +221,46 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
                         container.error(f"🔒 Connessione bloccata per sicurezza: {reason}")
                     else:
                         with st.spinner("Recupero modelli..."):
-                            # 🆕 v1.20.0 — Ollama o un server compatibile con OpenAI,
-                            # con la chiave se c'è; se l'elenco non arriva, il perché
+                            # Ollama o un server compatibile con OpenAI, con la
+                            # chiave se c'è; se l'elenco non arriva, il perché
                             _fetched = fetch_remote_models(
                                 base_url, api_key,
                                 timeout=settings.get("connection_timeout", 10),
                             )
-                        st.session_state["models_remote"] = _fetched["models"]
-                        st.session_state["models_remote_notice"] = (
-                            {"url": base_url, "text": _fetched["error"]}
-                            if _fetched["error"] else None
-                        )
+                        entry = {**entry, "models": _fetched["models"],
+                                 "notice": _fetched["error"], "asked": True}
+                        by_url[base_url] = entry
 
-            models_remote = st.session_state.get("models_remote", [])
+            models_remote = entry.get("models", [])
 
-            # il perché resta in vista finché il server scelto è quello
-            _notice = st.session_state.get("models_remote_notice")
-            if _notice and _notice.get("url") == base_url:
-                container.warning(_notice["text"])
+            if entry.get("notice"):
+                container.warning(entry["notice"])
+            elif not entry.get("asked"):
+                container.caption("👆 Premi «🔄 Aggiorna modelli» per vedere i modelli di questo server.")
 
             with col_c:
                 if models_remote:
                     st.metric("", len(models_remote))
 
             if models_remote:
-                prev = st.session_state.get("model_select_remote")
+                prev = entry.get("choice")
                 idx = models_remote.index(prev) if prev in models_remote else 0
-                model = container.selectbox("Modello", models_remote, index=idx, key="model_select_remote")
+                # la chiave del menu porta l'indirizzo: ogni server ha il suo
+                model = container.selectbox(
+                    "Modello", models_remote, index=idx, key=f"model_select_remote::{base_url}"
+                )
+                _remember("choice", model)
             else:
-                model = container.text_input("Modello", value="llama3.2")
+                model = container.text_input(
+                    "Modello", value=entry.get("typed", "llama3.2"), key=f"model_typed_remote::{base_url}"
+                )
+                _remember("typed", model)
         else:
             # Nessun bottone refresh, solo text_input
-            model = container.text_input("Modello", value="llama3.2")
+            model = container.text_input(
+                "Modello", value=entry.get("typed", "llama3.2"), key=f"model_typed_remote::{base_url}"
+            )
+            _remember("typed", model)
 
     # ========== CLOUD PROVIDER ==========
     else:
