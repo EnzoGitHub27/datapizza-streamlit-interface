@@ -8,9 +8,9 @@ from pathlib import Path
 # VERSIONE
 # ============================================================================
 
-VERSION = "1.20.0"
+VERSION = "1.21.0"
 VERSION_STRING = f"v{VERSION}"
-VERSION_DESCRIPTION = "🦙 «Remote host» ora trova i modelli anche su un server che non è Ollama: «🔄 Aggiorna modelli» riempie il menu anche con un llama-server (llama.cpp) o un altro server compatibile con OpenAI, senza scrivere i nomi a mano. Se l'elenco non arriva, la sidebar dice perché. Con Ollama non cambia niente."
+VERSION_DESCRIPTION = "👁️ Se un modello accetta le immagini ora lo dice il server, non il nome: le immagini partono anche verso i modelli di un llama-server e verso quelli di Ollama che dal nome non si riconoscevano (sempre e solo in casa). E quando la prima risposta tarda, accanto ai pallini compare una riga: il server potrebbe stare caricando il modello."
 
 # ============================================================================
 # PATHS
