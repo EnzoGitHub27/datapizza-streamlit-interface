@@ -102,6 +102,7 @@ v1.0.0 ✅ (2026-01-01)          Base interface + Multi-provider
    ├─→ v1.18.1 ✅ (2026-12-07)  + 🧹 L'indice rifatto o cancellato non lascia la sua cartella sul disco; «Libera spazio» per quelle rimaste
    ├─→ v1.19.0 ✅ (2026-12-08)  + 📂 Le cartelle escluse dal pannello; i nascosti fuori dall'indice; la KB Chat non lascia cartelle
    ├─→ v1.19.1 ✅ (2026-12-08)  + 🖼️ I PDF senza testo si vedono; la sorgente nuova, su una cartella che ha già un indice, lo aggiorna
+   ├─→ v1.20.0 ✅ (2026-12-09)  + 🦙 Il menu dei modelli anche per un server che non è Ollama (llama-server, compatibile con OpenAI)
    │
    ├─→ Ambiente ibrido, il seguito 📋  + strada C di Annona, prova dal vivo documentata, eventuale sblocco di RAG e upload con rizzo-pii
    │
@@ -119,6 +120,17 @@ v1.0.0 ✅ (2026-01-01)          Base interface + Multi-provider
 ---
 
 ## ✅ Completate
+
+### v1.20.0 — Il menu dei modelli anche per un server che non è Ollama ✅
+**Data:** 2026-12-09. Vale per «Remote host».
+
+- [x] **«Aggiorna modelli» anche con un server compatibile con OpenAI**: l'elenco da `/api/tags` (Ollama) e, se lì non c'è, da `/v1/models` (llama-server di llama.cpp); nessun campo nuovo in `remote_servers.yaml`
+- [x] **Se l'elenco non arriva, la sidebar dice perché**; la chiave del campo «API Key» parte anche con l'elenco
+- [x] Test: `test_remote_models`
+
+Documentazione: `CHANGELOG.md` (`[1.20.0]`, con i limiti), Capitoli 6.3 e 12.2 di `MANUALE_DeepAiUG.md`
+
+---
 
 ### v1.19.1 — I PDF senza testo, e la sorgente nuova che aggiorna ✅
 **Data:** 2026-12-08. Vale per cartelle e vault.
@@ -549,7 +561,7 @@ Nessun altro file modificato.
 
 ---
 
-## 🛠️ Architettura Attuale (v1.19.1)
+## 🛠️ Architettura Attuale (v1.20.0)
 
 ```
 datapizza-streamlit-interface/

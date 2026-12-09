@@ -6,7 +6,7 @@
 > *"Non semplifica il pensare, ma lo allena."*
 > — Carmelo Quartarone, Innovation Senior Developer @ Cloudia Research
 
-[![Version](https://img.shields.io/badge/version-1.19.1-blue.svg)](https://github.com/EnzoGitHub27/datapizza-streamlit-interface/releases/tag/v1.19.1)
+[![Version](https://img.shields.io/badge/version-1.20.0-blue.svg)](https://github.com/EnzoGitHub27/datapizza-streamlit-interface/releases/tag/v1.20.0)
 [![Python](https://img.shields.io/badge/python-3.10+-green.svg)](https://python.org)
 [![Streamlit](https://img.shields.io/badge/streamlit-1.53-red.svg)](https://streamlit.io)
 [![License](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
@@ -64,6 +64,12 @@ Dalla 1.16.0 c'è un **ambiente ibrido**, **opzionale e spento per default**: pr
 - ♻️ **Architettura modulare** - Codice organizzato in packages
 
 ---
+
+### 🦙 Novità v1.20.0 — Il menu dei modelli anche per un server che non è Ollama
+
+Con «Remote host» il pulsante «🔄 Aggiorna modelli» riempie il menu anche quando il server è un `llama-server` di llama.cpp o un altro server compatibile con OpenAI: chiede l'elenco a `/api/tags` (Ollama) e, se lì non c'è, a `/v1/models`. Niente più nomi come `unsloth/Qwen4-35B-A3B-GGUF:Q4_K_M` da scrivere a mano. Se l'elenco non arriva, la sidebar dice perché (server spento, indirizzo sbagliato, chiave rifiutata). Con Ollama non cambia niente, e in `remote_servers.yaml` non serve nessun campo nuovo.
+
+Limiti: il primo caricamento di un modello si aspetta guardando i pallini; il testo del ragionamento non si vede; questi modelli non sono riconosciuti come «Vision» dal nome. Dettagli nel CHANGELOG `[1.20.0]` e nel manuale (Cap. 6.3 e 12.2).
 
 ### 🖼️ Novità v1.19.1 — I PDF senza testo si vedono, e la sorgente nuova aggiorna
 
@@ -431,7 +437,7 @@ Sistema completo per proteggere i tuoi documenti sensibili:
 
 ---
 
-## 🏗️ Architettura v1.19.1
+## 🏗️ Architettura v1.20.0
 
 ```
 datapizza-streamlit-interface/
@@ -496,7 +502,7 @@ datapizza-streamlit-interface/
 │
 ├── tests/                    # 📁 Test suite (pytest, servizi simulati)
 │   ├── conftest.py, fakes_http.py
-│   └── test_*.py             # 37 file: KB Chat, persistenza, egress, rizzo-pii, Annona, chat…
+│   └── test_*.py             # 38 file: KB Chat, persistenza, egress, rizzo-pii, Annona, chat…
 │
 ├── docs/                     # 📁 Documentazione
 │   ├── SPEC_v1.16.0_hybrid.md     # SPEC dell'ambiente ibrido
