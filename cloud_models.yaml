@@ -23,8 +23,9 @@
 #                  se la cambi, la chiave salvata prima non si ritrova
 #   name           il nome nel menu «Provider»
 #   icon           un'emoji davanti al nome (se manca: ☁️)
-#   base_url       l'indirizzo delle API. Per «Custom» resta vuoto: si scrive
-#                  nella sidebar (un qualsiasi servizio compatibile con OpenAI)
+#   base_url       l'indirizzo delle API. Per «Custom» (un qualsiasi servizio
+#                  compatibile con OpenAI) scrivilo qui: nella sidebar non
+#                  c'è un campo per farlo
 #   models         l'elenco: «id» è il nome esatto che vuole il fornitore,
 #                  «name» quello che leggi nel menu
 #   default_model  l'«id» del modello già scelto quando apri il fornitore
