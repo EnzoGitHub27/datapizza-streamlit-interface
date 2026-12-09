@@ -1,0 +1,15 @@
+[Unit]
+Description=llama-server a piu modelli (i GGUF scaricati da Unsloth Studio)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=kimi
+Group=kimi
+Environment="LD_LIBRARY_PATH=/home/kimi/.unsloth/studio/unsloth_studio/lib/python3.13/site-packages/nvidia/cuda_runtime/lib:/home/kimi/.unsloth/studio/unsloth_studio/lib/python3.13/site-packages/nvidia/cublas/lib"
+ExecStart=/home/kimi/.unsloth/llama.cpp/build/bin/llama-server --host 0.0.0.0 --port 8080 --models-max 1 --models-preset /home/kimi/llama-unsloth/preset.ini
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
