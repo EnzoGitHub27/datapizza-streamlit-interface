@@ -25,7 +25,8 @@
 #     Provato con llama-server; LM Studio e vLLM non sono provati.
 #   Sulla stessa macchina possono girare tutti e due, su porte diverse: sono
 #   due voci, come qui sotto per la Precision e per la DGX.
-#   Per accendere un llama-server a più modelli: examples/llama-server/
+#   Per accendere un llama-server a più modelli c'è un esempio provato nella
+#   cartella examples/llama-server/ del repository su GitHub.
 #
 # I CAMPI DI UNA VOCE
 #   la chiave    (es. precision_ollama) un nome tuo, senza spazi: serve solo

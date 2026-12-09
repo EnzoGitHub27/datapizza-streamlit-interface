@@ -126,6 +126,7 @@ v1.0.0 ✅ (2026-01-01)          Base interface + Multi-provider
 
 - [x] **«Aggiorna modelli» anche con un server compatibile con OpenAI**: l'elenco da `/api/tags` (Ollama) e, se lì non c'è, da `/v1/models` (llama-server di llama.cpp); nessun campo nuovo in `remote_servers.yaml`
 - [x] **Se l'elenco non arriva, la sidebar dice perché**; la chiave del campo «API Key» parte anche con l'elenco
+- [x] **Le voci dei server in `remote_servers.yaml`** (due macchine con Ollama e con llama-server, più un Jetson) e **il menu dei modelli che segue il server scelto**; in `examples/llama-server/` il preset e il servizio di un llama-server a più modelli
 - [x] Test: `test_remote_models`
 
 Documentazione: `CHANGELOG.md` (`[1.20.0]`, con i limiti), Capitoli 6.3 e 12.2 di `MANUALE_DeepAiUG.md`

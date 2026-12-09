@@ -299,37 +299,66 @@ Regole da sapere:
 
 Se il file manca, la UI usa i provider hardcoded in `config/constants.py` (OpenAI → `gpt-4o-mini`, Anthropic → `claude-sonnet-4-20250514`, Google → `gemini-1.5-pro`, Custom).
 
-## 6.3 `remote_servers.yaml` — server remoti (Ollama o compatibili con OpenAI)
+## 6.3 `remote_servers.yaml` — i server di modelli della tua rete
+
+È il file dietro il menu **«Server»** di «Remote host» (Cap. 12.2): ogni voce del file è una voce del menu. Chi usa l'app sceglie la voce, preme «🔄 Aggiorna modelli» e trova i modelli di quel server, senza scrivere indirizzi né porte. Senza il file l'app funziona lo stesso: al posto del menu c'è il campo **Host**.
+
+**I due tipi di server.** L'app li riconosce da sola, quando si preme «🔄 Aggiorna modelli»: nel file non c'è un campo per dirlo.
+
+| Tipo | Porta di solito | Nomi dei modelli | Provato |
+|---|---|---|---|
+| **Ollama** | 11434 | quelli di Ollama: `llama3.2:latest`, `gpt-oss:20b` | sì |
+| **Server compatibile con OpenAI**: `llama-server` di llama.cpp | 8080 | quelli di Hugging Face, con «/» e «:»: `unsloth/Qwen4-35B-A3B-GGUF:Q4_K_M` | sì (dalla 1.20.0) |
+| LM Studio, vLLM | 1234, 8000 | quelli che dà il server | no: usano lo stesso elenco (`/v1/models`), ma non li ho provati |
+
+Sulla stessa macchina possono girare tutti e due, su porte diverse: nel file sono due voci.
+
+**Il file della repo è un esempio vero:** contiene i cinque server della mia rete di casa. ⚠️ Gli indirizzi sono i miei: a casa tua non rispondono, e vanno cambiati con quelli delle tue macchine.
 
 ```yaml
 mode: "custom_allowed"        # "fixed" | "selectable" | "custom_allowed"
-default_server: "proxmox_p6000"
+default_server: "dgx_ollama"  # la voce già scelta quando apri «Remote host»
 servers:
-  proxmox_p6000:
-    name: "Proxmox P6000 24GB"
-    icon: "🚀"                # default nel codice: 🖥️
-    host: "192.168.1.10"      # default: localhost
-    port: 11434               # default: 11434
-    description: "..."
-  dopey:
-    name: "Dopey 8GB"
-    icon: "🤖"
-    host: "192.168.1.151"
-    port: 11434
-  llama_server:               # dalla 1.20.0: un server compatibile con OpenAI
-    name: "llama-server (GGUF)"
+  precision_ollama:           # la chiave: un nome tuo, senza spazi
+    name: "Precision P6000 · Ollama"   # il nome nel menu «Server»
+    icon: "🚀"                # se manca: 🖥️
+    host: "192.168.1.21"      # indirizzo o nome della macchina; se manca: localhost
+    port: 11434               # se manca: 11434
+    description: "Ollama — Dell Precision 5820, Ubuntu, NVIDIA Quadro P6000 24 GB"
+  precision_unsloth:          # la stessa macchina, l'altro server
+    name: "Precision P6000 · Unsloth"
     icon: "🦙"
-    host: "192.168.1.100"
-    port: 8080                # la porta di serie di llama-server (llama.cpp)
+    host: "192.168.1.21"
+    port: 8080                # llama-server a più modelli, con i GGUF di Unsloth
+    description: "..."
+  dgx_ollama:                 # 192.168.1.227, porta 11434
+  dgx_unsloth:                # 192.168.1.227, porta 8080
+  dopey:                      # 192.168.1.151, porta 11434
 settings:
   connection_timeout: 10      # secondi d'attesa per l'elenco dei modelli (dalla 1.20.0; prima senza effetto)
-  show_refresh_button: true   # mostra "🔄 Aggiorna modelli"
+  show_refresh_button: true   # mostra «🔄 Aggiorna modelli» e il menu «Modello»
 ```
+
+| Voce nel menu | Indirizzo | Porta | Che cosa c'è dietro |
+|---|---|---|---|
+| 🚀 Precision P6000 · Ollama | `192.168.1.21` | 11434 | Ollama su una workstation con una scheda da 24 GB |
+| 🦙 Precision P6000 · Unsloth | `192.168.1.21` | 8080 | `llama-server` a più modelli, con i GGUF scaricati da Unsloth Studio |
+| 🧠 DGX-msi · Ollama | `192.168.1.227` | 11434 | Ollama su un MSI EdgeXpert (DGX Spark) |
+| 🦙 DGX-msi · Unsloth | `192.168.1.227` | 8080 | `llama-server` a più modelli sulla stessa macchina |
+| 🤖 Dopey 8GB | `192.168.1.151` | 11434 | Ollama su un Jetson, per i modelli piccoli |
+
+**I campi di una voce.** `name` è quello che si legge nel menu; `description` compare sotto il menu quando la voce è scelta, ed è il posto giusto per dire che cosa c'è dietro e su che macchina; `host` e `port` fanno l'indirizzo, che l'app chiama sempre come `http://<host>:<port>/v1`. `host` può essere un nome invece di un indirizzo (per esempio `edgexpert-2d4a.local`): deve risolversi dal computer dove gira l'app, altrimenti la destinazione conta come «fuori casa» e Knowledge Base e allegati sono bloccati (Cap. 21.4).
+
+**Per aggiungere un server.** Copia una voce intera, dalla chiave a `description`; cambia la chiave, il nome, l'indirizzo e la porta; riavvia l'app. I rientri contano: due spazi per la chiave, quattro per i campi, mai il tasto Tab. Gli aggiornamenti dell'app non toccano questo file (Cap. 4.1): le voci nuove della repo, in una copia già installata, non arrivano da sole.
 
 Significato di `mode`:
 - `fixed` — l'utente usa solo il `default_server`, nessuna scelta;
 - `selectable` — scelta dalla lista `servers`;
-- `custom_allowed` — lista + possibilità di inserire un host manualmente (default se il file è assente).
+- `custom_allowed` — lista + possibilità di inserire un host manualmente con «✏️ Inserisci manualmente...» (default se il file è assente).
+
+`default_server` è la voce già scelta all'apertura. Dalla 1.20.0 vale anche in `selectable` e `custom_allowed` (prima il menu partiva sempre dalla prima voce del file); se manca o è sbagliato, si parte dalla prima.
+
+**Accendere un `llama-server` a più modelli.** Nel repository, in `examples/llama-server/`, ci sono i due file in uso sulla Precision (il preset e il servizio di systemd) con un `LEGGIMI.md`: a che cosa serve, i tre comandi per accenderlo, la porta aperta solo alla rete di casa. La cartella `examples/` non viene copiata dagli script di aggiornamento: si legge su GitHub.
 
 ## 6.4 `security_settings.yaml` — impostazioni di sicurezza
 
@@ -602,9 +631,10 @@ Modalità predefinita, massima privacy: tutto resta sul tuo computer.
 
 Per usare un server di modelli nella tua rete locale (es. una macchina con GPU): Ollama oppure, dalla 1.20.0, un server compatibile con OpenAI come `llama-server` di llama.cpp.
 
-- A seconda della configurazione del sistemista: server fisso (un riquadro con nome e descrizione, nessuna scelta), elenco di server (**"Server"**), oppure elenco più inserimento manuale (**"✏️ Inserisci manualmente..."** → campo **Host**, es. `http://192.168.1.10:11434/v1`). Senza `remote_servers.yaml` compare direttamente il campo **Host**.
+- A seconda della configurazione del sistemista: server fisso (un riquadro con nome e descrizione, nessuna scelta), elenco di server (**"Server"**), oppure elenco più inserimento manuale (**"✏️ Inserisci manualmente..."** → campo **Host**, es. `http://192.168.1.100:11434/v1`). Senza `remote_servers.yaml` compare direttamente il campo **Host**. Il menu **Server** parte dalla voce indicata come `default_server` nel file, e sotto il menu compare la descrizione della voce scelta: dice che cosa c'è dietro (Ollama, oppure un `llama-server`) e su che macchina. Le voci si scrivono in `remote_servers.yaml` (Cap. 6.3).
 - **API Key (opzionale)** se il server la richiede.
-- **🔄 Aggiorna modelli** interroga il server e popola l'elenco **Modello**. Se l'elenco è vuoto, o il bottone è disattivato dal sistemista, **Modello** è un campo di testo (default `llama3.2`). ℹ️ Cambiando server, l'elenco resta quello del server precedente finché non premi di nuovo il bottone.
+- **🔄 Aggiorna modelli** interroga il server e popola l'elenco **Modello**. Se l'elenco è vuoto, o il bottone è disattivato dal sistemista, **Modello** è un campo di testo (default `llama3.2`).
+- **Il menu dei modelli segue il server scelto (dalla 1.20.0).** Ogni server ha il suo elenco. Scegliendo un server che in questa sessione non hai ancora interrogato, il menu **Modello** non c'è e una riga lo ricorda: «👆 Premi «🔄 Aggiorna modelli» per vedere i modelli di questo server.» L'app non chiede l'elenco da sola: se il server è spento, la pagina resterebbe ferma ad aspettarlo. Tornando a un server già interrogato ritrovi il suo elenco e il modello che avevi scelto lì, senza premere di nuovo; lo stesso vale per un nome scritto a mano e per la riga gialla di un elenco non arrivato. Il modello scelto per un server non resta mai quello di un altro. Tutto questo vale finché la pagina è aperta: ricaricandola si riparte da capo. Fino alla 1.19.1 l'elenco restava quello del server di prima finché non si premeva il bottone.
 - **Che server è, lo capisce l'app (dalla 1.20.0).** Il bottone chiede l'elenco a `/api/tags`, che è l'elenco di Ollama; se il server non è Ollama lo chiede a `/v1/models`, che è l'elenco di un server compatibile con OpenAI. Con Ollama è una richiesta sola, come prima. Con `llama-server` di llama.cpp l'indirizzo è di solito `http://<host>:8080/v1`, e i nomi nel menu sono quelli di Hugging Face, con «/» e «:» (es. `unsloth/Qwen4-35B-A3B-GGUF:Q4_K_M`): si scelgono dal menu, senza scriverli. Se in **API Key (opzionale)** c'è una chiave, parte anche con la richiesta dell'elenco.
 - **Se l'elenco non arriva**, sotto il bottone una riga dice perché, e **Modello** resta un campo da scrivere a mano: «Elenco dei modelli non disponibile: 192.168.1.21:8080 non risponde (server spento o indirizzo sbagliato). Scrivi il nome del modello a mano.»; «… non ha risposto entro 10 secondi»; «… ha rifiutato la chiave (401)»; «… chiede una chiave (401): scrivila in «API Key»»; «… ha risposto 404 a /api/tags e 404 a /v1/models: non è Ollama né un server compatibile con OpenAI, o l'indirizzo è sbagliato». La riga resta finché non cambi server o non premi di nuovo.
 - ⏳ **Il primo caricamento.** Un `llama-server` che serve più modelli carica il modello alla prima domanda e lo scarica dopo un po' che è fermo. La prima risposta arriva dopo il caricamento: intanto la chat mostra i tre pallini, e non dice che il server sta caricando. Sulla mia workstation (Quadro P6000 da 24 GB, 09/12/2026, una prova per modello) la prima risposta è arrivata dopo 8–18 secondi; con un disco lento o un modello grande può passare più di un minuto. La domanda non va persa.
@@ -1253,7 +1283,7 @@ Dalla prova dal vivo (06/11/2026, rizzo-pii vero e OpenAI):
 | Nessun modello locale trovato | Ollama spento | Avviare Ollama (`ollama serve`); il launcher lo fa automaticamente |
 | "⚠️ Nessun server configurato in remote_servers.yaml" | YAML mancante/vuoto | Il sistemista deve configurare `remote_servers.yaml` (Cap. 6.3) |
 | «Elenco dei modelli non disponibile: …» sotto «🔄 Aggiorna modelli» (dalla 1.20.0) | Il Remote host non ha dato l'elenco: la riga dice se è spento, se l'indirizzo è sbagliato, se la chiave è rifiutata | Controllare indirizzo e porta (11434 per Ollama, 8080 per `llama-server`), che il server sia acceso, la chiave; oppure scrivere il nome del modello a mano (Cap. 12.2) |
-| «⛔ **Rifiutata** dal fornitore — … model '…' not found» con un Remote host | Il nome nel campo «Modello» non è fra quelli del server (per esempio l'elenco è rimasto quello di un altro server) | Premere «🔄 Aggiorna modelli» e scegliere dal menu (Cap. 12.2) |
+| «⛔ **Rifiutata** dal fornitore — … model '…' not found» con un Remote host | Il nome scritto a mano nel campo «Modello» non è fra quelli del server (per esempio `llama3.2`, proposto di serie, verso un `llama-server`) | Premere «🔄 Aggiorna modelli» e scegliere dal menu (Cap. 12.2) |
 | I tre pallini restano a lungo alla prima domanda verso un `llama-server` | Il server sta caricando il modello (primo uso, o dopo che è stato fermo) | Aspettare: la domanda non va persa. Le domande dopo partono subito (Cap. 12.2) |
 | «🔒 **Cloud provider bloccato**: Knowledge Base o KB Chat attiva…» (o «🔒 host esterno (…) bloccato…») | Comportamento voluto: KB o KB Chat con una destinazione fuori casa | Disattivare la KB documentale e/o «📚 Usa KB Chat», o restare in casa (Local, Remote in LAN/Tailscale) |
 | «🧮 Il modello degli embedding `…` non si carica (…)» | `sentence-transformers` mancante, download o cache del modello rotti, rete al primo uso, memoria | Leggere il motivo fra parentesi (e il terminale); installare la dipendenza o ripristinare la cache HuggingFace. Le KB non si toccano: tornato il modello (dopo un minuto, o al riavvio) funzionano come prima |
