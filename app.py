@@ -847,7 +847,10 @@ if submit and user_input.strip():
     _url_blocked, _url_block_reason = is_blocked(base_url) if _uses_base_url else (False, "")
 
     _pre_block = None  # v1.16.0 giro 6 — blocco prima dell'invio: il testo torna nella casella
-    if not model:
+    if not model and connection_type == "Remote host":
+        # v1.20.0 — il campo «Modello» di Remote host parte vuoto
+        _pre_block = "❌ Scegli un modello: premi «🔄 Aggiorna modelli» o scrivi il nome."
+    elif not model:
         _pre_block = "❌ Seleziona un modello!"
     elif connection_type == "Cloud provider" and not api_key:
         _pre_block = "❌ Inserisci API key!"

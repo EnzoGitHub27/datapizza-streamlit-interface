@@ -212,6 +212,18 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
         def _remember(field: str, value: str) -> None:
             by_url.setdefault(base_url, {})[field] = value
 
+        def _typed_model() -> str:
+            # Il campo parte vuoto: un nome proposto di serie (era «llama3.2»)
+            # su un server che non ce l'ha diventa un errore alla prima
+            # domanda. Senza nome la domanda non parte: lo dice app.py.
+            typed = container.text_input(
+                "Modello", value=entry.get("typed", ""),
+                placeholder="scrivi qui il nome",
+                key=f"model_typed_remote::{base_url}",
+            ).strip()
+            _remember("typed", typed)
+            return typed
+
         if settings.get("show_refresh_button", True):
             col_r, col_c = container.columns([3, 1])
             with col_r:
@@ -251,16 +263,10 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
                 )
                 _remember("choice", model)
             else:
-                model = container.text_input(
-                    "Modello", value=entry.get("typed", "llama3.2"), key=f"model_typed_remote::{base_url}"
-                )
-                _remember("typed", model)
+                model = _typed_model()
         else:
             # Nessun bottone refresh, solo text_input
-            model = container.text_input(
-                "Modello", value=entry.get("typed", "llama3.2"), key=f"model_typed_remote::{base_url}"
-            )
-            _remember("typed", model)
+            model = _typed_model()
 
     # ========== CLOUD PROVIDER ==========
     else:

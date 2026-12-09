@@ -369,11 +369,11 @@ DGX_UNSLOTH = "http://192.168.1.227:8080/v1"
 DOPEY = "http://192.168.1.151:11434/v1"
 
 VOCI = {
-    "🚀 Precision P6000 · Ollama": PRECISION_OLLAMA,
-    "🦙 Precision P6000 · Unsloth": PRECISION_UNSLOTH,
-    "🧠 DGX-msi · Ollama": DGX_OLLAMA,
-    "🦙 DGX-msi · Unsloth": DGX_UNSLOTH,
-    "🤖 Dopey 8GB": DOPEY,
+    "🚀 Ollama · Precision P6000": PRECISION_OLLAMA,
+    "🦙 Unsloth · Precision P6000": PRECISION_UNSLOTH,
+    "🧠 Ollama · DGX-msi": DGX_OLLAMA,
+    "🦙 Unsloth · DGX-msi": DGX_UNSLOTH,
+    "🤖 Ollama · Dopey 8GB": DOPEY,
 }
 NOMI_DGX = ["qwen4:35b-a3b", "gpt-oss:120b", "gemma4:26b-a4b"]
 SPENTO = "Elenco dei modelli non disponibile: 192.168.1.227:8080 non risponde (server spento o indirizzo sbagliato). Scrivi il nome del modello a mano."
@@ -404,12 +404,13 @@ def test_repo_file_gives_the_five_servers():
         assert classify_destination("Remote host", "", url)["outside"] is False
 
 
-def _sidebar_with_servers(monkeypatch, by_url, mode="custom_allowed"):
+def _sidebar_with_servers(monkeypatch, by_url, mode="custom_allowed", refresh_button=True):
     """La sidebar su «Remote host» con il remote_servers.yaml della repo."""
     from config.settings import load_remote_servers_config
 
     config = dict(load_remote_servers_config())
     config["mode"] = mode
+    config["settings"] = {**config.get("settings", {}), "show_refresh_button": refresh_button}
     calls = []
 
     def fake_fetch(base_url, api_key="", timeout=10, session=None):
@@ -459,7 +460,7 @@ def test_server_menu_starts_from_default_and_asks_nothing(monkeypatch, mode):
     assert at.session_state["_out"]["base_url"] == DGX_OLLAMA  # default_server
     if mode == "custom_allowed":
         assert _server(at).options == list(VOCI) + ["✏️ Inserisci manualmente..."]
-        assert _server(at).value == "🧠 DGX-msi · Ollama"
+        assert _server(at).value == "🧠 Ollama · DGX-msi"
     assert calls == []  # l'elenco si chiede solo con il pulsante
     assert _hint(at) and not _widget(at.sidebar.selectbox, "Modello")
     assert any("MSI EdgeXpert" in c.value for c in at.sidebar.caption)  # la description
@@ -475,7 +476,7 @@ def test_models_menu_follows_the_server(monkeypatch):
     assert at.session_state["_out"] == {"model": "gpt-oss:120b", "base_url": DGX_OLLAMA}
 
     # un altro server: i modelli della DGX non restano, e niente si chiede da solo
-    _choose_server(at, "🦙 Precision P6000 · Unsloth")
+    _choose_server(at, "🦙 Unsloth · Precision P6000")
     assert not _widget(at.sidebar.selectbox, "Modello")
     assert not at.sidebar.metric and _hint(at)
     assert at.session_state["_out"]["base_url"] == PRECISION_UNSLOTH
@@ -489,13 +490,13 @@ def test_models_menu_follows_the_server(monkeypatch):
     assert at.session_state["_out"]["model"] == NOMI[2]
 
     # ritorno alla DGX: l'elenco e la scelta di prima, senza un'altra richiesta
-    _choose_server(at, "🧠 DGX-msi · Ollama")
+    _choose_server(at, "🧠 Ollama · DGX-msi")
     menu = _widget(at.sidebar.selectbox, "Modello")[0]
     assert menu.options == NOMI_DGX and menu.value == "gpt-oss:120b"
     assert at.session_state["_out"] == {"model": "gpt-oss:120b", "base_url": DGX_OLLAMA}
 
     # e di nuovo alla Precision: Gemma 4, quella scelta lì
-    _choose_server(at, "🦙 Precision P6000 · Unsloth")
+    _choose_server(at, "🦙 Unsloth · Precision P6000")
     assert _widget(at.sidebar.selectbox, "Modello")[0].value == NOMI[2]
     assert at.session_state["_out"]["model"] == NOMI[2]
     assert calls == [DGX_OLLAMA, PRECISION_UNSLOTH]
@@ -505,21 +506,21 @@ def test_server_off_keeps_its_line_and_the_other_keeps_its_list(monkeypatch):
     at, calls = _sidebar_with_servers(monkeypatch, {
         DGX_OLLAMA: OK_DGX, DGX_UNSLOTH: {"models": [], "kind": "", "error": SPENTO}})
     _refresh(at)
-    _choose_server(at, "🦙 DGX-msi · Unsloth")
+    _choose_server(at, "🦙 Unsloth · DGX-msi")
     assert not at.sidebar.warning  # prima di chiedere non c'è nessun errore
     _refresh(at)
     assert [w.value for w in at.sidebar.warning] == [SPENTO]
     assert not _hint(at) and not _widget(at.sidebar.selectbox, "Modello")
     typed = _widget(at.sidebar.text_input, "Modello")[0]
-    assert typed.value == "llama3.2"
+    assert typed.value == ""  # nessun nome proposto di serie
     typed.set_value("unsloth/gemma-4-26B-A4B-it-GGUF:Q4_K_M").run()
 
-    _choose_server(at, "🧠 DGX-msi · Ollama")  # l'altro ha ancora il suo elenco
+    _choose_server(at, "🧠 Ollama · DGX-msi")  # l'altro ha ancora il suo elenco
     assert not at.sidebar.warning
     assert _widget(at.sidebar.selectbox, "Modello")[0].options == NOMI_DGX
     assert at.session_state["_out"]["model"] == NOMI_DGX[0]
 
-    _choose_server(at, "🦙 DGX-msi · Unsloth")  # la riga e il nome scritto si ritrovano
+    _choose_server(at, "🦙 Unsloth · DGX-msi")  # la riga e il nome scritto si ritrovano
     assert [w.value for w in at.sidebar.warning] == [SPENTO]
     assert _widget(at.sidebar.text_input, "Modello")[0].value == "unsloth/gemma-4-26B-A4B-it-GGUF:Q4_K_M"
     assert calls == [DGX_OLLAMA, DGX_UNSLOTH]
@@ -529,9 +530,9 @@ def test_typed_name_does_not_follow_to_another_server(monkeypatch):
     at, _ = _sidebar_with_servers(monkeypatch, {})
     _widget(at.sidebar.text_input, "Modello")[0].set_value("qwen4:35b-a3b").run()
     assert at.session_state["_out"]["model"] == "qwen4:35b-a3b"
-    _choose_server(at, "🤖 Dopey 8GB")
-    assert at.session_state["_out"] == {"model": "llama3.2", "base_url": DOPEY}
-    _choose_server(at, "🧠 DGX-msi · Ollama")
+    _choose_server(at, "🤖 Ollama · Dopey 8GB")
+    assert at.session_state["_out"] == {"model": "", "base_url": DOPEY}
+    _choose_server(at, "🧠 Ollama · DGX-msi")
     assert at.session_state["_out"]["model"] == "qwen4:35b-a3b"
 
 
@@ -539,3 +540,101 @@ def test_manual_host_proposes_an_example_address(monkeypatch):
     at, _ = _sidebar_with_servers(monkeypatch, {})
     _choose_server(at, "✏️ Inserisci manualmente...")
     assert _widget(at.sidebar.text_input, "Host")[0].value == "http://192.168.1.100:11434/v1"
+
+
+# --- il campo «Modello» scritto a mano parte vuoto ---------------------------------
+
+SUGGERIMENTO = "scrivi qui il nome"
+
+
+@pytest.mark.parametrize("refresh_button", [True, False])
+def test_typed_model_starts_empty_with_a_hint_inside(monkeypatch, refresh_button):
+    at, calls = _sidebar_with_servers(monkeypatch, {}, refresh_button=refresh_button)
+    _choose_server(at, "🦙 Unsloth · Precision P6000")
+    typed = _widget(at.sidebar.text_input, "Modello")[0]
+    assert typed.value == "" and typed.placeholder == SUGGERIMENTO
+    assert at.session_state["_out"] == {"model": "", "base_url": PRECISION_UNSLOTH}
+    assert calls == []
+
+
+def test_typed_model_is_remembered_without_spaces_around(monkeypatch):
+    at, _ = _sidebar_with_servers(monkeypatch, {})
+    _choose_server(at, "🦙 Unsloth · Precision P6000")
+    _widget(at.sidebar.text_input, "Modello")[0].set_value("  " + NOMI[0] + " ").run()
+    assert at.session_state["_out"]["model"] == NOMI[0]
+    _choose_server(at, "🤖 Ollama · Dopey 8GB")
+    assert at.session_state["_out"]["model"] == ""
+    _choose_server(at, "🦙 Unsloth · Precision P6000")  # il nome scritto si ritrova
+    assert _widget(at.sidebar.text_input, "Modello")[0].value.strip() == NOMI[0]
+    assert at.session_state["_out"]["model"] == NOMI[0]
+
+
+def test_local_field_keeps_its_proposed_name(monkeypatch):
+    monkeypatch.setattr("ui.sidebar.llm_config.get_local_ollama_models", lambda *a, **k: [])
+
+    def script():
+        from ui.sidebar.llm_config import render_llm_config
+
+        render_llm_config()
+
+    at = AppTest.from_function(script, default_timeout=30)
+    at.session_state["connection_type"] = "Local (Ollama)"
+    at.run()
+    assert not at.exception, at.exception
+    assert _widget(at.sidebar.text_input, "Modello")[0].value == "llama3.2"
+
+
+def _app_on_remote_host(monkeypatch, tmp_path, sent):
+    """L'app intera su «Remote host»; il client del modello è finto."""
+    import core.llm_client as llm
+
+    monkeypatch.setattr("core.persistence.CONVERSATIONS_DIR", tmp_path)
+
+    class Server:
+        def invoke(self, x):
+            sent.append(x)
+            return type("R", (), {"text": "ok"})()
+
+        def stream_invoke(self, x):
+            sent.append(x)
+            yield type("C", (), {"text": "Risposta finta"})()
+
+    created = []
+
+    def fake_client(*a, **k):
+        created.append((a, k))
+        return Server()
+
+    monkeypatch.setattr(llm, "_create_raw_client", fake_client)
+    monkeypatch.setattr(core, "fetch_remote_models", lambda *a, **k: pytest.fail("elenco chiesto"))
+    at = AppTest.from_file("app.py", default_timeout=120)
+    at.session_state["connection_type"] = "Remote host"
+    at.run()
+    assert not at.exception, at.exception
+    return at, created
+
+
+def _send(at, text):
+    at.text_area(key="msg_input").set_value(text)
+    at.button(key="FormSubmitter:msg_form-🚀 Invia").click().run()
+    assert not at.exception, at.exception
+
+
+def test_question_without_model_does_not_leave(monkeypatch, tmp_path):
+    sent = []
+    at, created = _app_on_remote_host(monkeypatch, tmp_path, sent)
+    assert _widget(at.sidebar.text_input, "Modello")[0].value == ""
+    _send(at, "Quanto fa 2+2?")
+    assert sent == [] and created == []  # niente verso il server, nemmeno il client
+    assert [e.value for e in at.error] == [
+        "❌ Scegli un modello: premi «🔄 Aggiorna modelli» o scrivi il nome."]
+    assert at.text_area(key="msg_input").value == "Quanto fa 2+2?"  # la domanda resta
+    assert at.session_state["messages"] == []
+
+    # scritto il nome, la stessa domanda parte
+    _widget(at.sidebar.text_input, "Modello")[0].set_value(NOMI[0]).run()
+    at.button(key="FormSubmitter:msg_form-🚀 Invia").click().run()
+    assert not at.exception, at.exception
+    assert sent and [m["role"] for m in at.session_state["messages"]] == ["user", "assistant"]
+    assert at.session_state["messages"][1]["model"] == NOMI[0]
+
