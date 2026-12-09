@@ -123,13 +123,16 @@ MAIN_CSS = """
 /* ── La riga dell'attesa (v1.21.0) ─────────────────────────────────────── */
 /* È nell'HTML dei pallini fin dall'inizio, nascosta: compare dopo 10 s,   */
 /* quando la risposta non è ancora cominciata (il server sta forse         */
-/* caricando il modello). Il colore è quello del testo del tema.           */
+/* caricando il modello). Il colore è scritto qui (il verde chiaro del     */
+/* tema Matrix) e non ereditato: ui/style.py tiene il fondale scuro anche  */
+/* con il tema chiaro di Streamlit, e un testo scuro non si leggerebbe.    */
 
 .typing-indicator { flex-wrap: wrap; }
 .typing-hint {
     margin-left: 10px;
     font-size: 0.9rem;
     font-style: italic;
+    color: #c8ffd4;
     visibility: hidden;
     opacity: 0;
     animation: typing-hint-in 0.8s ease-in 10s forwards;
