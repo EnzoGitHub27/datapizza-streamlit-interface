@@ -176,7 +176,7 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
             if selected_option == manual_option:
                 selected_server_url = container.text_input(
                     "Host",
-                    value="http://192.168.1.10:11434/v1"
+                    value="http://192.168.1.100:11434/v1"
                 )
             else:
                 selected_server_url, description = server_map[selected_option]
