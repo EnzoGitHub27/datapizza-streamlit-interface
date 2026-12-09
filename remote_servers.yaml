@@ -32,6 +32,9 @@
 #   la chiave    (es. precision_ollama) un nome tuo, senza spazi: serve solo
 #                a questo file e a «default_server»
 #   name         il nome che compare nel menu «Server»
+#                Metti davanti ciò che distingue la voce (qui il tipo di
+#                server): a menu chiuso la sidebar mostra solo l'inizio
+#                del nome, e il resto si legge tagliato.
 #   icon         un'emoji davanti al nome (se manca: 🖥️)
 #   host         l'indirizzo IP della macchina, o il suo nome in rete
 #                (se manca: localhost)
@@ -60,14 +63,14 @@ default_server: "dgx_ollama"
 servers:
   # ── Precision 5820: una workstation con una scheda NVIDIA da 24 GB ────────
   precision_ollama:
-    name: "Precision P6000 · Ollama"
+    name: "Ollama · Precision P6000"
     icon: "🚀"
     host: "192.168.1.21"
     port: 11434
     description: "Ollama — Dell Precision 5820, Ubuntu, NVIDIA Quadro P6000 24 GB"
 
   precision_unsloth:
-    name: "Precision P6000 · Unsloth"
+    name: "Unsloth · Precision P6000"
     icon: "🦙"
     host: "192.168.1.21"
     port: 8080
@@ -75,14 +78,14 @@ servers:
 
   # ── DGX-msi: MSI EdgeXpert (DGX Spark), 128 GB di memoria unificata ───────
   dgx_ollama:
-    name: "DGX-msi · Ollama"
+    name: "Ollama · DGX-msi"
     icon: "🧠"
     host: "192.168.1.227"
     port: 11434
     description: "Ollama — MSI EdgeXpert (DGX Spark), GB10 Grace Blackwell, 128 GB di memoria unificata"
 
   dgx_unsloth:
-    name: "DGX-msi · Unsloth"
+    name: "Unsloth · DGX-msi"
     icon: "🦙"
     host: "192.168.1.227"
     port: 8080
@@ -90,7 +93,7 @@ servers:
 
   # ── Dopey: un Jetson, per i modelli piccoli ───────────────────────────────
   dopey:
-    name: "Dopey 8GB"
+    name: "Ollama · Dopey 8GB"
     icon: "🤖"
     host: "192.168.1.151"
     port: 11434
@@ -104,7 +107,7 @@ servers:
   # casa» e blocca Knowledge Base e allegati.
   #
   # dgx_per_nome:
-  #   name: "DGX-msi · Ollama (per nome)"
+  #   name: "Ollama · DGX-msi (per nome)"
   #   icon: "🧠"
   #   host: "edgexpert-2d4a.local"
   #   port: 11434
