@@ -107,7 +107,7 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
             get_available_remote_servers,
             get_remote_servers_settings
         )
-        from core import get_remote_ollama_models
+        from core import fetch_remote_models
 
         remote_config = load_remote_servers_config()
         mode = get_remote_server_mode(remote_config)
@@ -199,9 +199,24 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
                         container.error(f"🔒 Connessione bloccata per sicurezza: {reason}")
                     else:
                         with st.spinner("Recupero modelli..."):
-                            st.session_state["models_remote"] = get_remote_ollama_models(base_url)
+                            # 🆕 v1.20.0 — Ollama o un server compatibile con OpenAI,
+                            # con la chiave se c'è; se l'elenco non arriva, il perché
+                            _fetched = fetch_remote_models(
+                                base_url, api_key,
+                                timeout=settings.get("connection_timeout", 10),
+                            )
+                        st.session_state["models_remote"] = _fetched["models"]
+                        st.session_state["models_remote_notice"] = (
+                            {"url": base_url, "text": _fetched["error"]}
+                            if _fetched["error"] else None
+                        )
 
             models_remote = st.session_state.get("models_remote", [])
+
+            # il perché resta in vista finché il server scelto è quello
+            _notice = st.session_state.get("models_remote_notice")
+            if _notice and _notice.get("url") == base_url:
+                container.warning(_notice["text"])
 
             with col_c:
                 if models_remote:
