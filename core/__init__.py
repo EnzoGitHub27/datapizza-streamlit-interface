@@ -7,6 +7,7 @@ from .llm_client import (
     get_remote_ollama_models,
     get_remote_models,
     fetch_remote_models,
+    fetch_model_vision,
     create_client,
     build_media_blocks,
 )
@@ -55,6 +56,7 @@ __all__ = [
     "get_remote_ollama_models",
     "get_remote_models",
     "fetch_remote_models",
+    "fetch_model_vision",
     "create_client",
     "build_media_blocks",
     # Persistence
