@@ -8,9 +8,9 @@ from pathlib import Path
 # VERSIONE
 # ============================================================================
 
-VERSION = "1.19.1"
+VERSION = "1.20.0"
 VERSION_STRING = f"v{VERSION}"
-VERSION_DESCRIPTION = "🖼️ I PDF scansionati (solo immagini) non entrano nell'indice, e ora la Knowledge Base lo dice: «N PDF senza testo, non indicizzati», con i nomi. E «Indicizza una sorgente nuova», su una cartella che ha già un indice con gli stessi parametri, lo aggiorna invece di rifarlo. Dalla 1.19.0: le cartelle escluse si cambiano dal pannello."
+VERSION_DESCRIPTION = "🦙 «Remote host» ora trova i modelli anche su un server che non è Ollama: «🔄 Aggiorna modelli» riempie il menu anche con un llama-server (llama.cpp) o un altro server compatibile con OpenAI, senza scrivere i nomi a mano. Se l'elenco non arriva, la sidebar dice perché. Con Ollama non cambia niente."
 
 # ============================================================================
 # PATHS

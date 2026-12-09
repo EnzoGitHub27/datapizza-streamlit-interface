@@ -1,8 +1,37 @@
 # cloud_models.yaml
-# Configurazione modelli Cloud per DeepAiUG
+# I fornitori cloud e i loro modelli, per «Cloud provider» — DeepAiUG
 # ============================================================================
-# Questo file permette di configurare i provider cloud e i modelli disponibili
-# senza modificare il codice sorgente. Segue lo stesso pattern di remote_servers.yaml.
+# A CHE COSA SERVE
+#   Nella sidebar, «⚙️ Configurazione» → Tipo connessione «Cloud provider»
+#   mostra il menu «Provider» con le voci scritte qui sotto, e per ognuna il
+#   menu dei suoi modelli. Per aggiungere o togliere un modello basta
+#   cambiare questo file e riavviare l'app: il codice non si tocca.
+#   Senza questo file l'app usa un elenco fisso (OpenAI, Anthropic, Google,
+#   Custom). Gli aggiornamenti dell'app non toccano questo file.
+#
+# ⚠️ I NOMI DEI MODELLI CAMBIANO SPESSO. Quelli qui sotto sono un esempio:
+#   controlla sul sito del tuo fornitore quali sono in uso oggi.
+#
+# LE CHIAVI (API KEY) NON STANNO QUI
+#   Si scrivono nella sidebar e, se le salvi, finiscono nella cartella
+#   secrets/. In alternativa l'app le legge da una variabile d'ambiente con
+#   il nome del fornitore in maiuscolo: OPENAI_API_KEY, ANTHROPIC_API_KEY,
+#   GOOGLE_API_KEY.
+#
+# I CAMPI DI UN FORNITORE
+#   la chiave      (es. openai) il nome con cui l'app salva la sua API key:
+#                  se la cambi, la chiave salvata prima non si ritrova
+#   name           il nome nel menu «Provider»
+#   icon           un'emoji davanti al nome (se manca: ☁️)
+#   base_url       l'indirizzo delle API. Per «Custom» (un qualsiasi servizio
+#                  compatibile con OpenAI) scrivilo qui: nella sidebar non
+#                  c'è un campo per farlo
+#   models         l'elenco: «id» è il nome esatto che vuole il fornitore,
+#                  «name» quello che leggi nel menu
+#   default_model  l'«id» del modello già scelto quando apri il fornitore
+#
+# Un server nella tua rete (Ollama, llama-server) non va qui: va in
+# remote_servers.yaml, e si usa con «Remote host».
 # ============================================================================
 
 settings:
