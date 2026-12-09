@@ -46,7 +46,8 @@ def _paths(session):
 def test_ollama_answers_with_one_call():
     s = FakeSession({("get", "/api/tags"): FakeResponse(200, TAGS)})
     got = fetch_remote_models(OLLAMA, session=s)
-    assert got == {"models": ["gpt-oss:20b", "llama3.2:latest"], "kind": "ollama", "error": ""}
+    assert got == {"models": ["gpt-oss:20b", "llama3.2:latest"], "kind": "ollama", "error": "",
+                   "vision": {}}  # v1.21.0: Ollama nell'elenco non dice chi accetta le immagini
     assert _paths(s) == ["/api/tags"]
     assert "headers" not in s.calls[0]  # senza chiave, nessuna intestazione in più
     assert s.calls[0]["timeout"] == 10
@@ -83,7 +84,8 @@ def test_address_with_or_without_v1(base_url):
 def test_openai_compatible_server_404_then_v1_models():
     s = FakeSession({("get", "/v1/models"): FakeResponse(200, V1_MODELS)})  # /api/tags → 404
     got = fetch_remote_models(LLAMA_SERVER, session=s)
-    assert got == {"models": NOMI, "kind": "openai", "error": ""}
+    # v1.21.0: «vision» è vuoto perché queste voci non hanno «architecture»
+    assert got == {"models": NOMI, "kind": "openai", "error": "", "vision": {}}
     assert _paths(s) == ["/api/tags", "/v1/models"]
 
 
@@ -351,13 +353,16 @@ def test_llama_server_on_the_lan_is_not_blocked():
 
 
 @pytest.mark.parametrize("nome", NOMI)
-def test_vision_is_not_recognised_by_these_names(nome):
-    """Limite dichiarato della 1.20.0: l'app riconosce i modelli vision dal nome
-    (llava, moondream, …). I tre della Precision accettano le immagini, ma dal
-    nome non si vede: le immagini allegate vengono ignorate, con l'avviso.
-    Se un giorno si decide dal campo «input_modalities» di /v1/models, questo
-    test va cambiato insieme al CHANGELOG."""
+def test_vision_for_these_names_comes_from_the_server_not_from_the_name(nome):
+    """Nella 1.20.0 questo test fissava un limite: i tre della Precision
+    accettano le immagini, ma dal nome non si vede, e l'app le ignorava.
+    Dalla 1.21.0 il nome resta non riconosciuto (l'elenco dei nomi non è
+    cambiato), ma lo dice il server: /v1/models dà «architecture.input_modalities»
+    e l'elenco torna con «vision». Il resto è in tests/test_vision_from_server.py."""
     assert is_vision_model(nome) is False
+    voce = {"id": nome, "architecture": {"input_modalities": ["text", "image"]}}
+    s = FakeSession({("get", "/v1/models"): FakeResponse(200, {"data": [voce]})})
+    assert fetch_remote_models(LLAMA_SERVER, session=s)["vision"] == {nome: True}
 
 
 # --- il seguito: le voci dei server e il menu che segue il server scelto -------------
