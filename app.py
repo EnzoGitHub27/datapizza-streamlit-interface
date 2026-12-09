@@ -1027,8 +1027,10 @@ Cita sempre le fonti quando usi informazioni dai documenti.
                 with st.chat_message("assistant"):
                     # v1.14.3 — Typing indicator: pallini animati prima del primo token
                     typing_placeholder = st.empty()
+                    # v1.21.0 — per Local e Remote host, dopo 10 secondi, anche la
+                    # riga «il server potrebbe stare caricando il modello»
                     with typing_placeholder:
-                        show_typing_indicator()
+                        show_typing_indicator(connection_type)
 
                     placeholder = st.empty()
                     response_text = ""
