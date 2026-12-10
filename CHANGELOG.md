@@ -9,6 +9,55 @@ e il progetto aderisce a [Semantic Versioning](https://semver.org/lang/it/).
 ## [Unreleased]
 
 ---
+## [1.22.0] — 2026-12-10
+
+I modelli in memoria sul server e lo sgancio, le immagini dall'elenco di Ollama (giro 20). Un server di modelli tiene il modello in memoria dopo la domanda, e finché è lì occupa la scheda. Dall'app non si vedeva: per sapere se un modello era già caricato, o per liberare la scheda prima di usarne un altro, bisognava andare sulla macchina. E quando due server si dividono la stessa scheda (Ollama e un `llama-server` sulla stessa workstation), una domanda a uno mentre l'altro ha un modello caricato li mette tutti e due in memoria insieme.
+
+> **Vale per «Local (Ollama)» e «Remote host». Per i fornitori cloud non cambia niente:** nessun riquadro, nessuna richiesta in più.
+
+> **Lo stato si chiede con un pulsante.** Niente richieste a ogni ridisegno della pagina, niente aggiornamento a tempo: il riquadro dice a che ora risale quello che mostra.
+
+### Aggiunto
+- **Il riquadro «💾 In memoria sul server»**, sotto il menu «Modello» (`core/llm_client.py`: `fetch_loaded_models`; `ui/sidebar/loaded_models.py`, nuovo):
+  - a **Ollama** l'app chiede `/api/ps`: per ogni modello il nome, quanto occupa sulla scheda (`size_vram`, in GB) e quando Ollama lo scarica da solo (`expires_at`): «🟢 `llama3.2:latest` · 6,0 GB sulla scheda · si scarica da solo alle 13:32 (fra 4 min) · **il modello scelto**»
+  - a un **`llama-server` a più modelli** legge lo stato da `/v1/models` (`status.value`): `loaded` e `loading` sono «in memoria»; `sleeping` e `unloaded` non occupano la scheda e non contano. Quanta memoria occupa il `llama-server` non lo dice, e l'app non lo inventa
+  - un server compatibile con OpenAI che nell'elenco non scrive lo stato: «Il server non lo dice.», che è diverso da «Nessun modello in memoria.»
+  - il modello scelto nel menu, se è in memoria, si riconosce (🟢 e «il modello scelto»)
+  - che server è lo sa già l'elenco dei modelli; se l'elenco non è stato chiesto, l'app prova `/api/ps` e poi `/v1/models`
+- **Quando si chiede:** con «🔄 Aggiorna modelli» (in Local: «🔄 Aggiorna») e con «🔄 Aggiorna stato», nel riquadro. In fondo: «Stato delle 13:27:03: non è in diretta.»
+- **«Scarica dalla memoria»** accanto a ogni modello in memoria (`unload_model`): a Ollama `POST /api/generate` con `keep_alive` 0, al `llama-server` `POST /models/unload`. Non chiede conferma, perché il modello si ricarica da solo alla domanda dopo. Sotto, la riga: «Se qualcun altro lo sta usando, la sua risposta si interrompe.» Dopo lo sgancio l'app rilegge lo stato e dice com'è andata: «✅ `…` scaricato dalla memoria.», oppure il perché in una riga (server spento, chiave rifiutata, un server che non conosce il comando). L'app sa solo scaricare dalla memoria: non carica un modello in anticipo e non cancella file
+- **L'altra voce della stessa macchina.** Se in `remote_servers.yaml` c'è un'altra voce con lo stesso `host` e un'altra porta, quando si chiede lo stato l'app lo chiede anche a lei (una richiesta in più, 3 secondi al massimo) e il riquadro lo dice: «⚠️ Sulla stessa macchina, «Ollama · P6000» ha in memoria `llama3.2:latest` (6,0 GB)», con lo stesso pulsante per scaricarlo. Nessun campo nuovo nel file. Se quella voce è spenta: una riga, senza errori rossi. È un avviso: la domanda non viene bloccata. In «Local» e con un indirizzo scritto a mano non c'è
+- **«🖼️ legge le immagini»**, una riga piccola sotto il menu «Modello», quando il server l'ha già detto: lo si sa prima di allegare un'immagine. Niente se il modello non le legge o se non si sa. Le voci del menu e le chiavi dei widget non cambiano
+- La chiave del campo «API Key (opzionale)» e il blocco di sicurezza sugli indirizzi valgono per lo stato e per lo sgancio, come per l'elenco
+
+### Cambiato
+- **Le immagini: Ollama lo dice già nell'elenco.** Gli Ollama di oggi scrivono `capabilities` per ogni modello in `/api/tags`: quando c'è, la risposta viene da lì (serve `vision`), senza la richiesta a `/api/show` della 1.21.0. `/api/show` resta per un Ollama che nell'elenco non lo dà. Le tre risposte (sì, no, non si sa) e la regola «vale il server, anche contro il nome» non cambiano; le immagini continuano a partire solo verso una destinazione in casa
+- **In «Local (Ollama)» l'elenco dei modelli si chiede via HTTP** a `/api/tags` del Base URL (`fetch_local_models`), con `ollama list` come ripiego se la richiesta non riesce. L'elenco e l'ordine sono gli stessi di `ollama list` (controllato sul portatile: 33 modelli, stesso ordine)
+- **In «Local» il menu «Modello» c'è già all'apertura della pagina.** Fino alla 1.21.0 non compariva: l'app apriva la sessione con un elenco vuoto, e con quello già presente l'elenco vero non arrivava mai al menu, che restava il campo di testo con `llama3.2` fino al primo «🔄 Aggiorna». Ora l'elenco si chiede una volta per sessione, poi solo con il pulsante (prima `ollama list` partiva a ogni ridisegno, senza che il risultato servisse). **Che cosa si vede di diverso:** all'apertura è scelto il primo modello dell'elenco, non più `llama3.2` scritto nel campo
+- Versione 1.22.0 (`config/constants.py`, `pyproject.toml`); il banner «✨ Novità» presenta il riquadro
+
+### Limiti
+- **Lo stato non è in diretta.** È quello dell'ora scritta nel riquadro: dopo una domanda resta com'era finché non premi «🔄 Aggiorna stato» o «🔄 Aggiorna modelli»
+- **Il `llama-server` non dice i GB:** per i suoi modelli il riquadro dice solo che sono in memoria. Con Ollama i GB e la scadenza ci sono
+- **Lo sgancio interrompe chi sta usando il modello.** Il server non dice se qualcuno lo sta usando in quel momento, e l'app non chiede conferma: lo dice la riga sotto il pulsante
+- **Chi è nella rete di casa poteva già farlo dal server:** scaricare un modello dalla memoria è una richiesta che Ollama e il `llama-server` accettano da chiunque li raggiunga (o da chi ha la chiave, se c'è). L'app non aggiunge un permesso: mette un pulsante
+- **Subito dopo lo sgancio un `llama-server` può dire ancora «loaded» per un attimo** (visto sulla workstation, 10/12/2026): l'app rilegge lo stato dopo 1 e dopo 2 secondi prima di scrivere «risulta ancora in memoria». In quel caso la pagina resta ferma fino a 3 secondi
+- **«Stessa macchina» vuol dire lo stesso `host` scritto nel file:** una voce con l'indirizzo IP e una con il nome di rete della stessa macchina non si riconoscono come sorelle
+- **La chiave non va alla voce sorella:** è quella del server scelto. Se la sorella chiede una chiave risulta «non risponde», e da lì non si scarica
+- **In «Local» il primo modello dell'elenco può non essere quello giusto:** l'elenco è nell'ordine di Ollama, e il primo può essere un modello di embedding, che non risponde alle domande. Va scelto dal menu
+- **Con un server che non risponde** «🔄 Aggiorna stato» tiene ferma la pagina fino a 5 secondi (più 3 per la voce sorella); all'apertura, «Local» con un Ollama che non risponde fino a 5 secondi, una volta
+- **Caricare un modello in anticipo, scaricare o cancellare i file dei modelli:** l'app non lo fa
+- **Il testo del ragionamento continua a non vedersi:** è per un'altra versione
+
+### Test
+- `tests/test_loaded_models.py` (109), con la sessione finta di `tests/fakes_http.py`: `/api/ps` con uno, due e nessun modello, e con i campi che mancano; `/v1/models` con `loaded`, `loading`, `sleeping` e `unloaded`; un server senza `status` (non si sa); `args` e `preset` che non escono dalla funzione, non vengono stampati e non finiscono nella sessione; il tipo di server noto e non noto; lo sgancio riuscito e fallito sui due tipi di server, con il comando e il corpo giusti; il server che dice ancora «loaded» per un attimo; la chiave mandata al server scelto e non alla voce sorella; l'indirizzo bloccato; il cloud senza riquadro e senza richieste; nessuna richiesta di stato a un ridisegno senza pulsante; la voce sorella trovata dallo stesso host, con un modello, spenta e assente, e mai con un indirizzo scritto a mano; `capabilities` in `/api/tags` con e senza `vision`, e l'elenco senza `capabilities` che passa da `/api/show`; «Local» via HTTP, il ripiego su `ollama list`, l'elenco all'apertura con la sessione che parte vuota; la riga «🖼️» che non cambia le voci del menu né le chiavi
+- `tests/conftest.py`: una protezione in più, accanto a quella dei file aperti (non toccata): nessun test chiede a un server vero l'elenco di «Local», lo stato della memoria o lo sgancio
+- La suite: 751 test, verdi con il limite di 1024 file aperti
+
+### Documentazione
+- Manuale (intestazione; Cap. 12.1, 12.2, 12.5 nuovo, 13.1; Appendice A e B), README (novità, `loaded_models.py`, i file di test sono 40), `ROADMAP.md` (la 1.22.0)
+
+---
 ## [1.21.0] — 2026-12-09
 
 La riga durante il caricamento, e le immagini chieste al server (giro 19). Sono due dei limiti scritti nella 1.20.0. Con un modello da caricare la chat mostrava solo i tre pallini, anche per un minuto, senza dire niente. E se un modello accetta le immagini l'app lo decideva dal nome, con un elenco di undici nomi (LLaVA, Moondream, Granite Vision…): un modello come `gemma4:26b-a4b` o `unsloth/Qwen4-35B-A3B-GGUF:Q4_K_M`, che le immagini le accetta, se le vedeva scartare.
