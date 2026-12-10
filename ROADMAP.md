@@ -104,6 +104,7 @@ v1.0.0 ✅ (2026-01-01)          Base interface + Multi-provider
    ├─→ v1.19.1 ✅ (2026-12-08)  + 🖼️ I PDF senza testo si vedono; la sorgente nuova, su una cartella che ha già un indice, lo aggiorna
    ├─→ v1.20.0 ✅ (2026-12-09)  + 🦙 Il menu dei modelli anche per un server che non è Ollama (llama-server, compatibile con OpenAI)
    ├─→ v1.21.0 ✅ (2026-12-09)  + 👁️ La riga durante il caricamento del modello; le immagini chieste al server invece che al nome
+   ├─→ v1.22.0 ✅ (2026-12-10)  + 💾 I modelli in memoria sul server e lo sgancio; le immagini dall'elenco di Ollama
    │
    ├─→ Ambiente ibrido, il seguito 📋  + strada C di Annona, prova dal vivo documentata, eventuale sblocco di RAG e upload con rizzo-pii
    │
@@ -121,6 +122,21 @@ v1.0.0 ✅ (2026-01-01)          Base interface + Multi-provider
 ---
 
 ## ✅ Completate
+
+### v1.22.0 — I modelli in memoria sul server, e come scaricarli ✅
+**Data:** 2026-12-10. Vale per «Local (Ollama)» e «Remote host».
+
+- [x] **Il riquadro «In memoria sul server»** sotto il menu «Modello»: `/api/ps` per Ollama (GB sulla scheda, scadenza), `status.value` di `/v1/models` per un llama-server a più modelli; chiesto solo con un pulsante, con l'ora
+- [x] **«Scarica dalla memoria»** accanto a ogni modello, senza conferma: `keep_alive` 0 (Ollama), `/models/unload` (llama-server)
+- [x] **L'altra voce della stessa macchina** (stesso `host` in `remote_servers.yaml`): l'avviso se ha un modello in memoria, senza campi nuovi nel file
+- [x] **Le immagini dall'elenco di Ollama** (`capabilities` in `/api/tags`), `/api/show` solo per chi non lo dà; la riga «🖼️ legge le immagini» sotto il modello; l'elenco di «Local» via HTTP, con `ollama list` come ripiego
+- [x] Test: `test_loaded_models`
+
+Documentazione: `CHANGELOG.md` (`[1.22.0]`, con i limiti), Capitoli 12.1, 12.5 e 13.1 di `MANUALE_DeepAiUG.md`
+
+Resta per un altro giro: mostrare il testo del ragionamento del modello.
+
+---
 
 ### v1.21.0 — La riga durante il caricamento, e le immagini chieste al server ✅
 **Data:** 2026-12-09. Vale per «Local (Ollama)» e «Remote host».
@@ -576,7 +592,7 @@ Nessun altro file modificato.
 
 ---
 
-## 🛠️ Architettura Attuale (v1.21.0)
+## 🛠️ Architettura Attuale (v1.22.0)
 
 ```
 datapizza-streamlit-interface/
@@ -638,7 +654,7 @@ datapizza-streamlit-interface/
 │
 ├── tests/                    # Test suite (pytest)
 │   ├── conftest.py           # CPU, cartelle temporanee, protezione sui file aperti
-│   └── test_*.py             # 39 file
+│   └── test_*.py             # 40 file
 │
 ├── docs/                     # Documentazione (spec, ADR, audit, guide della KB Chat)
 │
@@ -658,6 +674,7 @@ datapizza-streamlit-interface/
     │   └── session_map.py    # SessionMap + SessionMapAnalyzer (F2)
     └── sidebar/
         ├── llm_config.py     # Provider, modello, parametri, ragionamento (v1.16.2)
+        ├── loaded_models.py  # Il riquadro «In memoria sul server» e «Scarica dalla memoria» (v1.22.0)
         ├── knowledge_base.py # Il pannello della Knowledge Base: indici, «Aggiorna», «Cartelle escluse»
         ├── conversations.py  # + load socratic history
         ├── export_ui.py

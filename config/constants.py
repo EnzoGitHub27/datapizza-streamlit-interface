@@ -8,9 +8,9 @@ from pathlib import Path
 # VERSIONE
 # ============================================================================
 
-VERSION = "1.21.0"
+VERSION = "1.22.0"
 VERSION_STRING = f"v{VERSION}"
-VERSION_DESCRIPTION = "👁️ Se un modello accetta le immagini ora lo dice il server, non il nome: le immagini partono anche verso i modelli di un llama-server e verso quelli di Ollama che dal nome non si riconoscevano (sempre e solo in casa). E quando la prima risposta tarda, accanto ai pallini compare una riga: il server potrebbe stare caricando il modello."
+VERSION_DESCRIPTION = "💾 Sotto il menu «Modello» un riquadro dice che cosa il server ha in memoria, e accanto a ogni modello c'è «Scarica dalla memoria» (Local e Remote host; lo stato si chiede con un pulsante, non è in diretta). Se un'altra voce della stessa macchina ha un modello in memoria, il riquadro lo dice. E se un modello legge le immagini lo sai prima di allegarne una: «🖼️ legge le immagini»."
 
 # ============================================================================
 # PATHS

@@ -93,6 +93,40 @@ def _kb_in_cartelle_temporanee(monkeypatch, tmp_path_factory):
     )
 
 
+@pytest.fixture(autouse=True)
+def _i_modelli_senza_rete(monkeypatch):
+    """
+    v1.22.0 — Nessun test parla con un server vero per l'elenco di «Local»,
+    per lo stato della memoria o per lo sgancio. Dalla 1.22.0 la sidebar
+    chiede l'elenco di «Local» via HTTP a localhost e, con «Aggiorna modelli»,
+    lo stato al server scelto: senza questo, un test che preme il pulsante
+    scriverebbe a un indirizzo vero della rete di casa.
+
+    Di serie: l'elenco di «Local» viene dal ripiego solo se il test l'ha
+    sostituito con uno finto (altrimenti è vuoto: nei test «ollama list» non
+    parte), lo stato è «il server non lo dice», lo sgancio non parte.
+    I test di tests/test_loaded_models.py mettono al loro posto un server finto.
+    """
+    from core.llm_client import get_local_ollama_models as comando_vero
+
+    def elenco_locale(base_url, timeout=5, session=None, fallback=None):
+        finto = fallback if fallback is not None and fallback is not comando_vero else None
+        return {"models": list(finto()) if finto else [], "kind": "",
+                "vision": {}, "source": "ollama list"}
+
+    monkeypatch.setattr("ui.sidebar.llm_config.fetch_local_models", elenco_locale)
+    monkeypatch.setattr(
+        "ui.sidebar.loaded_models.fetch_loaded_models",
+        lambda *a, **k: {"known": False, "kind": "", "models": [], "error": ""},
+    )
+    monkeypatch.setattr(
+        "ui.sidebar.loaded_models.unload_model",
+        lambda *a, **k: {"ok": False, "error": "nei test lo sgancio non parte"},
+    )
+    # dopo uno sgancio la sidebar può aspettare prima di rileggere lo stato
+    monkeypatch.setattr("ui.sidebar.loaded_models._pause", lambda seconds: None)
+
+
 def _troppi_file_aperti():
     return _file_aperti_massimo["numero"] > SOGLIA_FILE_APERTI
 

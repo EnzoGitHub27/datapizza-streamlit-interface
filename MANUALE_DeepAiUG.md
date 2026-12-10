@@ -5,13 +5,13 @@
 | | |
 |---|---|
 | **Prodotto** | DeepAiUG Chat 🧠 |
-| **Versione documentata** | v1.21.0 |
-| **Data manuale** | 2026-12-09 |
+| **Versione documentata** | v1.22.0 |
+| **Data manuale** | 2026-12-10 |
 | **Repository** | https://github.com/EnzoGitHub27/datapizza-streamlit-interface |
 | **Licenza** | MIT |
 | **Autore progetto** | Vincenzo Iodice (EnzoGitHub27) — community DeepAiUG |
 
-> Questo manuale è stato scritto e rivisto contro il codice della versione 1.16.0, l'8 novembre 2026, aggiornato lo stesso giorno per la 1.16.1 (le sette correzioni di sicurezza e dati: Cap. 9.3, 13, 14, 15, 16, 18, 20, 21 e Appendice B) il 10 novembre 2026 per la 1.16.2 (il ragionamento del modello: Cap. 12.2, 12.4, 13.2, Appendice A e B) il 6 dicembre 2026 per la 1.16.3 (l'indice della Knowledge Base che si vede: Cap. 9, 14, 18.2, Appendice A, B e C) lo stesso giorno per la 1.17.0 (più indici insieme e il menu degli indici già fatti: Cap. 8.1, 9.1, 9.3, 9.4, 14, 18.2 e Appendice C) e ancora lo stesso giorno per la 1.18.0 («Aggiorna», che ricalcola solo i file cambiati, e la ripresa di un'indicizzazione interrotta: Cap. 8.1, 9.1, 9.4, 14.1, 14.3, 14.4, il nuovo 14.5 «Limiti», Appendice A, B e C) e il 7 dicembre 2026 per la 1.18.1 (la cartella dell'indice tolto che si cancella, e «Libera spazio»: Cap. 8.1, 9.4, 14.1, 14.4, 14.5 e Appendice B) e l'8 dicembre 2026 per la 1.19.0 (le cartelle escluse dal pannello, i nascosti fuori dall'indice, la KB Chat che non lascia cartelle: Cap. 8.1, 9.1, 9.4, 14.1, 14.2, 14.4, 14.5 e Appendice B) e lo stesso giorno per la 1.19.1 (i PDF senza testo che si vedono, e il pulsante della sorgente nuova che aggiorna: Cap. 9.1, 14.2, 14.3, 14.4 e 14.5) e il 9 dicembre 2026 per la 1.20.0 (il menu dei modelli anche per un server che non è Ollama: Cap. 6.3, 12.2, 12.4, 13.1, Appendice A e B) e lo stesso giorno per la 1.21.0 (la riga durante il caricamento del modello e le immagini chieste al server: Cap. 11.2, 12.2, 13.1, Appendice A e B). Documenta esclusivamente le funzionalità effettivamente presenti nella versione 1.21.0; le funzionalità pianificate per v2.0.0 (Semantic Layer, Knowledge Graph, Docker, API REST, journaling riflessivo) **non** sono trattate perché non ancora implementate.
+> Questo manuale è stato scritto e rivisto contro il codice della versione 1.16.0, l'8 novembre 2026, aggiornato lo stesso giorno per la 1.16.1 (le sette correzioni di sicurezza e dati: Cap. 9.3, 13, 14, 15, 16, 18, 20, 21 e Appendice B) il 10 novembre 2026 per la 1.16.2 (il ragionamento del modello: Cap. 12.2, 12.4, 13.2, Appendice A e B) il 6 dicembre 2026 per la 1.16.3 (l'indice della Knowledge Base che si vede: Cap. 9, 14, 18.2, Appendice A, B e C) lo stesso giorno per la 1.17.0 (più indici insieme e il menu degli indici già fatti: Cap. 8.1, 9.1, 9.3, 9.4, 14, 18.2 e Appendice C) e ancora lo stesso giorno per la 1.18.0 («Aggiorna», che ricalcola solo i file cambiati, e la ripresa di un'indicizzazione interrotta: Cap. 8.1, 9.1, 9.4, 14.1, 14.3, 14.4, il nuovo 14.5 «Limiti», Appendice A, B e C) e il 7 dicembre 2026 per la 1.18.1 (la cartella dell'indice tolto che si cancella, e «Libera spazio»: Cap. 8.1, 9.4, 14.1, 14.4, 14.5 e Appendice B) e l'8 dicembre 2026 per la 1.19.0 (le cartelle escluse dal pannello, i nascosti fuori dall'indice, la KB Chat che non lascia cartelle: Cap. 8.1, 9.1, 9.4, 14.1, 14.2, 14.4, 14.5 e Appendice B) e lo stesso giorno per la 1.19.1 (i PDF senza testo che si vedono, e il pulsante della sorgente nuova che aggiorna: Cap. 9.1, 14.2, 14.3, 14.4 e 14.5) e il 9 dicembre 2026 per la 1.20.0 (il menu dei modelli anche per un server che non è Ollama: Cap. 6.3, 12.2, 12.4, 13.1, Appendice A e B) e lo stesso giorno per la 1.21.0 (la riga durante il caricamento del modello e le immagini chieste al server: Cap. 11.2, 12.2, 13.1, Appendice A e B) e il 10 dicembre 2026 per la 1.22.0 (i modelli in memoria sul server e lo sgancio, le immagini lette dall'elenco di Ollama: Cap. 12.1, 12.2, 12.5 nuovo, 13.1, Appendice A e B). Documenta esclusivamente le funzionalità effettivamente presenti nella versione 1.22.0; le funzionalità pianificate per v2.0.0 (Semantic Layer, Knowledge Graph, Docker, API REST, journaling riflessivo) **non** sono trattate perché non ancora implementate.
 
 ---
 
@@ -624,8 +624,9 @@ Sidebar → expander **⚙️ Configurazione** → selettore **"Tipo connessione
 Modalità predefinita, massima privacy: tutto resta sul tuo computer.
 
 - **Base URL**: default `http://localhost:11434/v1`.
-- **🔄 Aggiorna**: rileva i modelli installati in Ollama (accanto compare il conteggio). L'elenco si carica anche da solo all'avvio. ℹ️ Usa `ollama list` sulla macchina dell'app e **ignora il Base URL**: se lo cambi, l'elenco resta quello locale.
-- **Modello**: selezione dall'elenco; se non viene trovato nulla puoi digitare il nome (default proposto `llama3.2`).
+- **🔄 Aggiorna**: rileva i modelli installati in Ollama (accanto compare il conteggio). **Dalla 1.22.0 l'elenco si chiede via HTTP al Base URL** (`/api/tags`), come per un Remote host: nello stesso ordine di `ollama list`, e con quello che Ollama dice di ogni modello (per esempio se legge le immagini: Cap. 13.1). Se la richiesta non riesce l'app ripiega su `ollama list`, come prima. L'elenco si chiede anche da solo, **una volta**, all'apertura della pagina; poi solo con il pulsante. ℹ️ Fino alla 1.21.0 all'apertura il menu non compariva: restava il campo di testo con `llama3.2` finché non premevi «🔄 Aggiorna».
+- **Modello**: selezione dall'elenco; se non viene trovato nulla puoi digitare il nome (default proposto `llama3.2`). All'apertura, finché non scegli tu, il menu parte dal **primo modello che risponde alle domande**: Ollama dice per ogni modello che cosa sa fare, e l'app salta i modelli di embedding che stanno in cima all'elenco (restano nel menu, al loro posto). Lo stesso vale per un Ollama in Remote host. Una scelta tua non viene mai cambiata. Se Ollama non lo dice (una versione vecchia, o l'elenco preso da `ollama list`) il menu parte dal primo dell'elenco.
+- **🖼️ legge le immagini** e il riquadro **💾 In memoria sul server**, sotto il menu: Cap. 12.5.
 
 ## 12.2 Remote host — `### 🌐 Remote`
 
@@ -638,6 +639,7 @@ Per usare un server di modelli nella tua rete locale (es. una macchina con GPU):
 - **Che server è, lo capisce l'app (dalla 1.20.0).** Il bottone chiede l'elenco a `/api/tags`, che è l'elenco di Ollama; se il server non è Ollama lo chiede a `/v1/models`, che è l'elenco di un server compatibile con OpenAI. Con Ollama è una richiesta sola, come prima. Con `llama-server` di llama.cpp l'indirizzo è di solito `http://<host>:8080/v1`, e i nomi nel menu sono quelli di Hugging Face, con «/» e «:» (es. `unsloth/Qwen4-35B-A3B-GGUF:Q4_K_M`): si scelgono dal menu, senza scriverli. Se in **API Key (opzionale)** c'è una chiave, parte anche con la richiesta dell'elenco.
 - **Se l'elenco non arriva**, sotto il bottone una riga dice perché, e **Modello** resta un campo da scrivere a mano: «Elenco dei modelli non disponibile: 192.168.1.21:8080 non risponde (server spento o indirizzo sbagliato). Scrivi il nome del modello a mano.»; «… non ha risposto entro 10 secondi»; «… ha rifiutato la chiave (401)»; «… chiede una chiave (401): scrivila in «API Key»»; «… ha risposto 404 a /api/tags e 404 a /v1/models: non è Ollama né un server compatibile con OpenAI, o l'indirizzo è sbagliato». La riga resta finché non cambi server o non premi di nuovo.
 - ⏳ **Il primo caricamento, e la riga che lo dice (dalla 1.21.0).** Un `llama-server` che serve più modelli carica il modello alla prima domanda e lo scarica dopo un po' che è fermo; lo stesso fa Ollama, in casa o su un'altra macchina. La prima risposta arriva dopo il caricamento. Intanto la chat mostra i tre pallini e, se dopo una decina di secondi la risposta non è cominciata, accanto ai pallini compare la riga «Il server potrebbe stare caricando il modello: la prima risposta può chiedere anche un minuto.» Sparisce al primo testo. Con una risposta che comincia prima dei dieci secondi non si vede niente di nuovo, e con il cloud la riga non c'è: lì un'attesa lunga non è un caricamento. La riga non sa che cosa sta facendo il server: compare anche quando l'attesa ha un altro motivo, per esempio un modello che ragiona a lungo o un server occupato da un'altra richiesta. Sulla mia workstation (Quadro P6000 da 24 GB, 09/12/2026, una prova per modello) la prima risposta è arrivata dopo 8–25 secondi, e sull'altra macchina, con Ollama e un modello da 26 miliardi di parametri, dopo 47; con un disco lento o un modello grande può passare più di un minuto. La domanda non va persa: il tempo massimo d'attesa non è cambiato. Con il gateway di Annona (Cap. 21) la risposta non arriva in streaming e i pallini non ci sono: lì la riga non compare.
+- 💾 **Che cosa c'è in memoria sul server (dalla 1.22.0).** «🔄 Aggiorna modelli» chiede al server anche quali modelli ha in memoria, e sotto il menu **Modello** un riquadro lo mostra, con un pulsante per scaricarli: Cap. 12.5.
 - ⚠️ Dalla 1.16.0 un Remote host che risolve a un **IP pubblico** si comporta come il cloud (Cap. 21.4).
 - 🧠 Con un modello che **ragiona prima di rispondere** (Qwen 3.6, Gemma 4, gpt-oss…) la risposta può tardare decine di secondi: dalla 1.16.2 l'interruttore «🧠 Ragionamento del modello» nei Parametri (Cap. 12.4) lo spegne. Vale per il Remote host come per Ollama locale.
 
@@ -689,6 +691,33 @@ Un esempio: con `qwen3.6:35b-a3b` sulla DGX, la domanda «Un treno parte alle 9:
 
 **Con un `llama-server` (dalla 1.20.0).** L'interruttore arriva anche a un server compatibile con OpenAI: `reasoning_effort` è lo stesso campo. Provato il 9 dicembre 2026 con il `llama-server` di llama.cpp sulla mia workstation (Quadro P6000 da 24 GB): Qwen4 35B lo rispetta (spento non ragiona, acceso ragiona poco su una domanda facile); **Gemma 4 12B distingue solo acceso e spento**: su un conto in tre passaggi ha risposto in 4 secondi con «Spento», e con «Basso» come con «Alto» ha ragionato per circa 2.000 token, cioè da 25 a 38 secondi di pallini prima della risposta (una prova per livello). Il testo del ragionamento l'app non lo mostra: il server lo manda in un campo a parte (`reasoning_content`), e in chat arriva solo la risposta.
 
+## 12.5 I modelli in memoria sul server, e come scaricarli (dalla 1.22.0)
+
+Un server di modelli tiene in memoria il modello dopo la domanda: Ollama per qualche minuto, un `llama-server` finché non resta fermo abbastanza. Finché è lì occupa la scheda grafica, e la domanda dopo parte subito. Dalla 1.22.0, con **Local (Ollama)** e **Remote host**, sotto il menu **Modello** c'è il riquadro **💾 In memoria sul server**. Per i fornitori cloud il riquadro non c'è, e non parte nessuna richiesta.
+
+**Lo stato si chiede con un pulsante, non da solo.** Parte con «🔄 Aggiorna modelli» (in Local: «🔄 Aggiorna») e con «🔄 Aggiorna stato», nel riquadro. L'app non lo chiede a ogni ridisegno della pagina, né a tempo: per questo in fondo al riquadro c'è l'ora, «Stato delle 13:27:03: non è in diretta.» Dopo una domanda il riquadro resta com'era finché non premi il pulsante. Prima del primo clic dice: «Premi «🔄 Aggiorna stato» per vedere che cosa c'è in memoria.»
+
+Che cosa mostra:
+
+| Il riquadro dice | Vuol dire |
+|---|---|
+| 🟢 `llama3.2:latest` · 6,0 GB sulla scheda · si scarica da solo alle 13:32 (fra 4 min) · **il modello scelto** | Ollama: il modello è in memoria, quanto occupa sulla scheda, quando Ollama lo scaricherà da solo. 🟢 è il modello scelto nel menu, ⚪ un altro |
+| 🟢 `unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF:BF16` · **il modello scelto** | `llama-server` a più modelli: è in memoria. Quanta memoria occupa il `llama-server` non lo dice, e l'app non lo inventa |
+| … · si sta caricando | `llama-server`: il modello è in caricamento |
+| Nessun modello in memoria. | Il server ha risposto, e non ha modelli sulla scheda. Per un `llama-server`, un modello «a riposo» (`sleeping`) non occupa la scheda e non conta |
+| Il server non lo dice. | Un server compatibile con OpenAI che nell'elenco non scrive lo stato dei modelli: non si sa, che è diverso da «nessuno» |
+| ⚠️ Stato non disponibile: … | Il server è spento, non ha risposto in 5 secondi, ha rifiutato la chiave, o l'indirizzo è bloccato per sicurezza. Una riga, senza errori rossi |
+
+Come lo legge: a Ollama chiede `/api/ps`; a un `llama-server` legge lo stato dall'elenco `/v1/models` (`loaded` e `loading` sono «in memoria»). Di quella risposta l'app tiene solo il nome e lo stato del modello: gli argomenti e il preset con cui il server lo avvia (dove ci sono i percorsi dei file sulla macchina) non vengono mostrati, né scritti nei log, né tenuti nella sessione. La chiave del campo «API Key (opzionale)» e il blocco di sicurezza sugli indirizzi valgono come per l'elenco.
+
+**Scarica dalla memoria.** Accanto a ogni modello in memoria c'è il pulsante «Scarica dalla memoria». Non chiede conferma: il modello non viene cancellato, si ricarica da solo alla domanda dopo (con l'attesa del caricamento). Sotto, una riga avvisa: «Se qualcun altro lo sta usando, la sua risposta si interrompe.» Dopo lo sgancio l'app rilegge lo stato e dice com'è andata: «✅ `llama3.2:latest` scaricato dalla memoria.», oppure il perché in una riga («⚠️ `…` non scaricato: 192.168.1.21:8080 non risponde (server spento o indirizzo sbagliato).», «… chiede una chiave (401)…», «… non conosce il comando per scaricare un modello (404).»). L'app sa solo scaricare dalla memoria: non carica un modello in anticipo e non cancella nessun file. A Ollama manda la richiesta che Ollama prevede per questo (`keep_alive` a zero), al `llama-server` `/models/unload`.
+
+**L'altra voce della stessa macchina.** Su una macchina possono girare due server che si dividono la stessa scheda (per esempio Ollama sulla porta 11434 e un `llama-server` sulla 8080: Cap. 6.3). Se in `remote_servers.yaml` c'è un'altra voce con lo stesso `host` e un'altra porta, quando chiedi lo stato l'app lo chiede anche a lei, e il riquadro lo dice: «⚠️ Sulla stessa macchina, «Ollama · P6000» ha in memoria `llama3.2:latest` (6,0 GB)», con lo stesso pulsante per scaricarlo da lì. Se non ha niente: «Sulla stessa macchina, «Ollama · P6000» non ha modelli in memoria.» Se è spenta: «Sulla stessa macchina, «Ollama · P6000» non risponde.» È un avviso: la domanda non viene bloccata, decidi tu. Nel file non serve nessun campo nuovo. Con **Local** e con un indirizzo scritto a mano questa parte non c'è. All'altra voce la chiave del campo «API Key (opzionale)» non viene mandata: è quella del server scelto.
+
+**🖼️ legge le immagini.** Sotto il menu **Modello**, quando il server l'ha già detto, una riga piccola dice se il modello scelto legge le immagini, prima di allegarne una. Se non le legge, o se ancora non si sa, non c'è niente. Non c'è nemmeno per un modello di embedding che dichiara di leggere le immagini ma non risponde alle domande. Le voci del menu non cambiano (Cap. 13.1).
+
+**Limiti.** Lo stato non è in diretta: è quello dell'ora scritta nel riquadro. Il `llama-server` non dice i GB. Lo sgancio interrompe la risposta di chi sta usando quel modello in quel momento, e il server non dice se qualcuno lo sta usando. Chi è nella tua rete di casa poteva già scaricare un modello chiedendolo al server: l'app non aggiunge un permesso, mette un pulsante. Su un server con una chiave, la voce sorella senza chiave risulta «non risponde».
+
 ---
 
 # Capitolo 13 — La chat: messaggi e allegati
@@ -711,7 +740,9 @@ Ogni file allegato appare in un'**anteprima** sotto l'intestazione «**📎 N fi
 **Modelli Vision: lo dice il server (dalla 1.21.0).** Se il modello scelto accetta le immagini l'app lo chiede al server, e non lo decide più dal nome:
 
 - **un server compatibile con OpenAI** (`llama-server` di llama.cpp) lo scrive nell'elenco dei modelli, quello che arriva con «🔄 Aggiorna modelli»: per ogni modello dice che cosa accetta in ingresso, e se fra le voci c'è `image` le immagini partono. Non c'è nessuna richiesta in più;
-- **Ollama**, in **Local** e in **Remote host**, non lo scrive nell'elenco: l'app glielo chiede per il solo modello scelto, la prima volta che alleghi un'immagine (`/api/show`, campo `capabilities`: serve `vision`).
+- **Ollama**, in **Local** e in **Remote host**: dalla 1.22.0 l'app lo legge dall'elenco dei modelli (`/api/tags`, campo `capabilities` di ogni modello: serve `vision`), che gli Ollama di oggi già danno. Nessuna richiesta in più, e la risposta c'è prima di allegare un'immagine. Per un Ollama più vecchio, che nell'elenco non lo scrive, resta la richiesta della 1.21.0: una per il solo modello scelto, la prima volta che alleghi un'immagine (`/api/show`).
+
+Dalla 1.22.0, quando la risposta c'è già, sotto il menu **Modello** compare la riga **🖼️ legge le immagini**: lo sai prima di allegarne una. Se il modello non le legge, o se ancora non si sa, la riga non c'è.
 
 La risposta si ricorda per server e per modello finché la pagina è aperta: l'app non la richiede a ogni ridisegno. «🔄 Aggiorna modelli» (in Local: «🔄 Aggiorna») la butta e la richiede. Cambiando server o modello vale la risposta di quel server per quel modello.
 
@@ -874,7 +905,7 @@ In **⚙️ Parametri RAG** lo slider **"Documenti per query"** (1–15, default
 
 ## 14.5 Limiti
 
-Quello che la 1.21.0 non fa, o fa a certe condizioni:
+Quello che la 1.22.0 non fa, o fa a certe condizioni:
 
 - **Le wiki restano su «Rifai».** «Aggiorna» e «Riprendi» valgono per cartelle e vault. Per MediaWiki e DokuWiki l'indice si rifà per intero, e un'indicizzazione interrotta non si riprende: riparte da capo, come nella 1.17.0. Il motivo: per sapere se una pagina è cambiata bisogna comunque chiederla alla wiki, che è la parte lenta, e non ho avuto una wiki vera su cui provarlo
 - **Un indice adottato dalla 1.16.3 o più vecchio va rifatto una volta.** Nei suoi chunk mancano i dati dei file (dimensione, data, impronta): «Aggiorna» lo dice e propone «Rifai». Dopo, si aggiorna
@@ -1266,7 +1297,10 @@ Dalla prova dal vivo (06/11/2026, rizzo-pii vero e OpenAI):
 | Max messaggi in contesto | 50 (10–100) | Sì |
 | Ragionamento del modello | Spento (Spento, Basso, Medio, Alto); solo Local e Remote host | Sì |
 | La riga «Il server potrebbe stare caricando il modello…» accanto ai pallini | dopo 10 secondi senza risposta; solo Local e Remote host (dalla 1.21.0) | No |
-| Timeout della domanda a Ollama «il modello accetta le immagini?» (`/api/show`) | 5 s, una richiesta per server e modello (dalla 1.21.0) | No |
+| Timeout della domanda a Ollama «il modello accetta le immagini?» (`/api/show`) | 5 s, una richiesta per server e modello (dalla 1.21.0); dalla 1.22.0 solo per un Ollama che nell'elenco non lo dice | No |
+| Timeout dell'elenco dei modelli di «Local (Ollama)» via HTTP | 5 s, poi il ripiego su `ollama list` (dalla 1.22.0) | No |
+| Timeout della domanda «che cosa c'è in memoria?» | 5 s per il server scelto, 3 s per l'altra voce della stessa macchina; solo con un pulsante (dalla 1.22.0) | No |
+| Timeout di «Scarica dalla memoria» | 15 s (dalla 1.22.0) | No |
 | Chunk size RAG | 1200 caratteri (400–1600, passi di 100); fino alla 1.16.2: 1000 (200–3000) | Sì |
 | Chunk overlap RAG | 200 caratteri (0–400, passi di 50); fino alla 1.16.2: 0–500 | Sì |
 | Chunk KB Chat | 1000 / overlap 200 | No |
@@ -1302,6 +1336,10 @@ Dalla prova dal vivo (06/11/2026, rizzo-pii vero e OpenAI):
 | "⚠️ Nessun server configurato in remote_servers.yaml" | YAML mancante/vuoto | Il sistemista deve configurare `remote_servers.yaml` (Cap. 6.3) |
 | «Elenco dei modelli non disponibile: …» sotto «🔄 Aggiorna modelli» (dalla 1.20.0) | Il Remote host non ha dato l'elenco: la riga dice se è spento, se l'indirizzo è sbagliato, se la chiave è rifiutata | Controllare indirizzo e porta (11434 per Ollama, 8080 per `llama-server`), che il server sia acceso, la chiave; oppure scrivere il nome del modello a mano (Cap. 12.2) |
 | «⛔ **Rifiutata** dal fornitore — … model '…' not found» con un Remote host | Il nome scritto a mano nel campo «Modello» non è fra quelli del server (per esempio un nome di Ollama verso un `llama-server`) | Premere «🔄 Aggiorna modelli» e scegliere dal menu (Cap. 12.2) |
+| Nel riquadro «💾 In memoria sul server»: «⚠️ Stato non disponibile: …» (dalla 1.22.0) | Il server non ha detto che cosa ha in memoria: la riga dice se è spento, lento, se chiede o rifiuta la chiave, se l'indirizzo è bloccato | Controllare che il server sia acceso e la chiave; poi «🔄 Aggiorna stato» (Cap. 12.5) |
+| «⚠️ `…` non scaricato: …» dopo «Scarica dalla memoria» (dalla 1.22.0) | Lo sgancio non è riuscito: la riga dice perché (server spento, chiave, un server che non conosce il comando) | Il modello resta in memoria finché il server non lo scarica da solo (Cap. 12.5) |
+| «⚠️ Il server ha accettato il comando, ma `…` risulta ancora in memoria» (dalla 1.22.0) | Il server ha detto sì ma dopo tre letture il modello è ancora lì (può stare rispondendo a qualcuno) | Premere «🔄 Aggiorna stato» dopo qualche secondo (Cap. 12.5) |
+| Il riquadro dice «Nessun modello in memoria» ma ho appena fatto una domanda (dalla 1.22.0) | Lo stato non è in diretta: è quello dell'ora scritta in fondo al riquadro | Premere «🔄 Aggiorna stato» (Cap. 12.5) |
 | I tre pallini restano a lungo alla prima domanda verso un `llama-server` o un Ollama; dalla 1.21.0, dopo dieci secondi, accanto compare «Il server potrebbe stare caricando il modello…» | Il server sta caricando il modello (primo uso, o dopo che è stato fermo). La riga compare anche se l'attesa ha un altro motivo (un modello che ragiona a lungo, un server occupato) | Aspettare: la domanda non va persa. Le domande dopo partono subito (Cap. 12.2) |
 | «🔒 **Cloud provider bloccato**: Knowledge Base o KB Chat attiva…» (o «🔒 host esterno (…) bloccato…») | Comportamento voluto: KB o KB Chat con una destinazione fuori casa | Disattivare la KB documentale e/o «📚 Usa KB Chat», o restare in casa (Local, Remote in LAN/Tailscale) |
 | «🧮 Il modello degli embedding `…` non si carica (…)» | `sentence-transformers` mancante, download o cache del modello rotti, rete al primo uso, memoria | Leggere il motivo fra parentesi (e il terminale); installare la dipendenza o ripristinare la cache HuggingFace. Le KB non si toccano: tornato il modello (dopo un minuto, o al riavvio) funzionano come prima |

@@ -18,10 +18,38 @@ from config.settings import (
     get_api_key_message
 )
 from core import get_local_ollama_models
+from core.llm_client import fetch_local_models, first_chat_index  # v1.22.0
 from core.url_validator import is_blocked
 from core.egress import classify_destination, outside_label  # v1.16.0 P2
 from core.llm_client import REASONING_LEVELS, DEFAULT_REASONING_LEVEL  # v1.16.2
 from ui.file_upload import forget_vision_answers  # v1.21.0
+from ui.file_upload import LOCAL_INFO_KEY, VISION_MARK, shows_vision_mark  # v1.22.0
+from ui.sidebar.loaded_models import (  # v1.22.0
+    ask_loaded, forget_loaded, render_loaded_box, sibling_servers,
+)
+
+
+def _local_kind(base_url: str) -> str:
+    """Il tipo del server di «Local», se l'elenco via HTTP l'ha detto."""
+    info = st.session_state.get(LOCAL_INFO_KEY) or {}
+    return info.get("kind", "") if info.get("base_url") == base_url else ""
+
+
+def _load_local_models(base_url: str) -> list:
+    """
+    v1.22.0 — l'elenco di «Local (Ollama)»: via HTTP a /api/tags del Base
+    URL (così arrivano anche le «capabilities»), con «ollama list» come
+    ripiego. Ricorda l'elenco e quello che il server ha detto.
+    """
+    fetched = fetch_local_models(base_url, fallback=get_local_ollama_models)
+    st.session_state["models_local"] = fetched["models"]
+    st.session_state["models_local_asked"] = True
+    st.session_state[LOCAL_INFO_KEY] = {
+        "base_url": base_url, "kind": fetched.get("kind", ""),
+        "vision": fetched.get("vision") or {},
+        "chat": fetched.get("chat") or {},
+    }
+    return fetched["models"]
 
 
 def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, float, int]:
@@ -80,23 +108,44 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
         col_r, col_c = container.columns([3, 1])
         with col_r:
             if st.button("🔄 Aggiorna", use_container_width=True):
-                st.session_state["models_local"] = get_local_ollama_models()
+                _load_local_models(base_url)  # v1.22.0: via HTTP
                 forget_vision_answers(base_url)  # v1.21.0
+                # v1.22.0 — con l'elenco, che cosa c'è in memoria
+                blocked, _reason = is_blocked(base_url)
+                if not blocked:
+                    ask_loaded(base_url, kind=_local_kind(base_url))
 
-        models_local = st.session_state.get("models_local", get_local_ollama_models())
-        if not st.session_state.get("models_local"):
-            st.session_state["models_local"] = models_local
+        # L'elenco si chiede una volta per sessione, poi solo con il pulsante.
+        # Prima «ollama list» partiva a ogni ridisegno della pagina, e il suo
+        # elenco non arrivava mai al menu: app.py apre la sessione con
+        # models_local = [], e con la chiave già presente il menu restava un
+        # campo di testo fino al primo «🔄 Aggiorna».
+        if not st.session_state.get("models_local") and not st.session_state.get("models_local_asked"):
+            _load_local_models(base_url)
+        models_local = st.session_state.get("models_local") or []
 
         with col_c:
             if models_local:
                 st.metric("", len(models_local))
 
         if models_local:
+            # Senza una scelta dell'utente il menu parte dal primo modello che
+            # risponde alle domande («completion»), non da un embedding; una
+            # scelta già fatta non si tocca
             prev = st.session_state.get("model_select")
-            idx = models_local.index(prev) if prev in models_local else 0
+            _info = st.session_state.get(LOCAL_INFO_KEY) or {}
+            idx = (models_local.index(prev) if prev in models_local
+                   else first_chat_index(models_local, _info.get("chat")))
             model = container.selectbox("Modello", models_local, index=idx, key="model_select")
         else:
             model = container.text_input("Modello", value="llama3.2")
+
+        # v1.22.0 — sotto il menu: il segno delle immagini, quando il server
+        # l'ha già detto, e che cosa ha in memoria
+        if shows_vision_mark(connection_type, model, base_url):
+            container.caption(VISION_MARK)
+        render_loaded_box(container, connection_type, base_url, model=model,
+                          kind=_local_kind(base_url))
 
     # ========== REMOTE HOST ==========
     elif connection_type == "Remote host":
@@ -115,6 +164,9 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
         mode = get_remote_server_mode(remote_config)
 
         selected_server_url = None
+        # v1.22.0 — le voci del file fra cui cercare «la stessa macchina»;
+        # resta vuoto quando l'indirizzo è scritto a mano
+        yaml_servers = []
 
         # MODE: FIXED (solo server default, no scelta)
         if mode == "fixed" and remote_config:
@@ -127,6 +179,7 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
                 if default_server.get("description"):
                     container.caption(default_server["description"])
                 selected_server_url = f"http://{default_server['host']}:{default_server['port']}/v1"
+                yaml_servers = servers
             else:
                 container.error("⚠️ Nessun server configurato in remote_servers.yaml")
                 selected_server_url = "http://localhost:11434/v1"
@@ -149,6 +202,7 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
                 if selected_server.get("description"):
                     container.caption(selected_server["description"])
                 selected_server_url = f"http://{selected_server['host']}:{selected_server['port']}/v1"
+                yaml_servers = servers
             else:
                 container.error("⚠️ Nessun server configurato in remote_servers.yaml")
                 selected_server_url = "http://localhost:11434/v1"
@@ -192,6 +246,7 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
                 )
             else:
                 selected_server_url, description = server_map[selected_option]
+                yaml_servers = servers
                 # Mostra descrizione se disponibile
                 if description:
                     container.caption(description)
@@ -210,6 +265,8 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
         # pulsante: scegliere un server spento non ferma la pagina.
         by_url = st.session_state.setdefault("models_remote_by_url", {})
         entry = by_url.get(base_url) or {}
+        # v1.22.0 — le altre voci del file sulla stessa macchina (stesso host)
+        siblings = sibling_servers(yaml_servers, base_url)
 
         def _remember(field: str, value: str) -> None:
             by_url.setdefault(base_url, {})[field] = value
@@ -246,9 +303,16 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
                         entry = {**entry, "models": _fetched["models"],
                                  "notice": _fetched["error"], "asked": True,
                                  "kind": _fetched.get("kind", ""),
-                                 "vision": _fetched.get("vision") or {}}
+                                 "vision": _fetched.get("vision") or {},
+                                 "chat": _fetched.get("chat") or {}}
                         by_url[base_url] = entry
                         forget_vision_answers(base_url)
+                        # v1.22.0 — con l'elenco, che cosa c'è in memoria.
+                        # Se l'elenco non è arrivato non si chiede altro.
+                        if entry["kind"]:
+                            ask_loaded(base_url, api_key, kind=entry["kind"], siblings=siblings)
+                        else:
+                            forget_loaded(base_url)
 
             models_remote = entry.get("models", [])
 
@@ -262,8 +326,10 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
                     st.metric("", len(models_remote))
 
             if models_remote:
+                # come in Local: senza una scelta, il primo che risponde
                 prev = entry.get("choice")
-                idx = models_remote.index(prev) if prev in models_remote else 0
+                idx = (models_remote.index(prev) if prev in models_remote
+                       else first_chat_index(models_remote, entry.get("chat")))
                 # la chiave del menu porta l'indirizzo: ogni server ha il suo
                 model = container.selectbox(
                     "Modello", models_remote, index=idx, key=f"model_select_remote::{base_url}"
@@ -274,6 +340,13 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
         else:
             # Nessun bottone refresh, solo text_input
             model = _typed_model()
+
+        # v1.22.0 — sotto il menu: il segno delle immagini, quando il server
+        # l'ha già detto, e che cosa ha in memoria
+        if shows_vision_mark(connection_type, model, base_url):
+            container.caption(VISION_MARK)
+        render_loaded_box(container, connection_type, base_url, api_key,
+                          model=model, kind=entry.get("kind", ""), siblings=siblings)
 
     # ========== CLOUD PROVIDER ==========
     else:
