@@ -1034,7 +1034,8 @@ def test_local_list_comes_from_api_tags_in_the_same_order():
     s = FakeSession({("get", "/api/tags"): FakeResponse(200, TAGS_WITH_CAPABILITIES)})
     got = fetch_local_models(LOCAL, session=s, fallback=lambda: pytest.fail("non serve"))
     assert got == {"models": ["gemma3:4b", "llama3.2:latest", "vecchio:latest"], "kind": "ollama",
-                   "vision": {"gemma3:4b": True, "llama3.2:latest": False}, "source": "http"}
+                   "vision": {"gemma3:4b": True, "llama3.2:latest": False},
+                   "chat": {"gemma3:4b": True, "llama3.2:latest": True}, "source": "http"}
     assert _paths(s) == [("get", "/api/tags")] and s.calls[0]["timeout"] == 5
 
 
@@ -1048,7 +1049,7 @@ def test_local_falls_back_to_ollama_list(routes):
     got = fetch_local_models(LOCAL, session=FakeSession(routes),
                              fallback=lambda: ["llama3.2:latest", "gemma3:4b"])
     assert got == {"models": ["llama3.2:latest", "gemma3:4b"], "kind": "", "vision": {},
-                   "source": "ollama list"}
+                   "chat": {}, "source": "ollama list"}
 
 
 def test_local_fallback_of_series_is_ollama_list(monkeypatch):
@@ -1215,3 +1216,184 @@ def test_images_still_never_leave_home_even_with_capabilities():
     source = open("app.py", encoding="utf-8").read()
     block = source.split("can_use_images = (", 1)[1].split(")\n", 1)[0]
     assert "outside" in block and "images_verdict" in block
+
+
+# === Seguito · i modelli che non rispondono (embedding) ==============================
+# Il portatile di Gilles (10/12/2026): il primo dell'elenco è embeddinggemma-2:latest,
+# con ["embedding", "vision", "audio"]: non risponde alle domande, ma dichiara «vision».
+
+EMBED = "embeddinggemma-2:latest"
+TAGS_EMBEDDING_FIRST = {"models": [
+    {"name": EMBED, "capabilities": ["embedding", "vision", "audio"]},
+    {"name": "nomic-embed-text:latest", "capabilities": ["embedding"]},
+    {"name": "llama3.2:3b", "capabilities": ["completion", "tools"]},
+    {"name": "gemma3:4b", "capabilities": ["completion", "vision"]},
+]}
+NAMES_EMBEDDING_FIRST = [m["name"] for m in TAGS_EMBEDDING_FIRST["models"]]
+CHAT_EMBEDDING_FIRST = {EMBED: False, "nomic-embed-text:latest": False,
+                        "llama3.2:3b": True, "gemma3:4b": True}
+VISION_EMBEDDING_FIRST = {EMBED: True, "nomic-embed-text:latest": False,
+                          "llama3.2:3b": False, "gemma3:4b": True}
+LOCAL_EMBEDDING_FIRST = {"models": NAMES_EMBEDDING_FIRST, "kind": "ollama",
+                         "vision": VISION_EMBEDDING_FIRST, "chat": CHAT_EMBEDDING_FIRST,
+                         "source": "http"}
+REMOTE_EMBEDDING_FIRST = {"models": NAMES_EMBEDDING_FIRST, "kind": "ollama", "error": "",
+                          "vision": VISION_EMBEDDING_FIRST, "chat": CHAT_EMBEDDING_FIRST}
+
+
+def _menu(at):
+    return [w for w in at.sidebar.selectbox if w.label == "Modello"][0]
+
+
+def test_api_tags_says_who_answers_questions():
+    s = FakeSession({("get", "/api/tags"): FakeResponse(200, TAGS_EMBEDDING_FIRST)})
+    got = fetch_remote_models(OLLAMA, session=s)
+    assert got["models"] == NAMES_EMBEDDING_FIRST  # l'elenco e l'ordine non cambiano
+    assert got["chat"] == CHAT_EMBEDDING_FIRST and got["vision"] == VISION_EMBEDDING_FIRST
+    assert _paths(s) == [("get", "/api/tags")]
+
+
+def test_lists_without_capabilities_say_nothing_about_who_answers():
+    s = FakeSession({("get", "/api/tags"): FakeResponse(200, TAGS_PLAIN)})
+    assert fetch_remote_models(OLLAMA, session=s)["chat"] == {}
+    s = FakeSession({("get", "/v1/models"): FakeResponse(200, V1_FOUR_STATES)})
+    assert fetch_remote_models(LLAMA_SERVER, session=s)["chat"] == {}  # un llama-server non lo dice
+    assert fetch_remote_models(OLLAMA, session=FakeSession())["chat"] == {}  # elenco non arrivato
+
+
+def test_first_chat_index():
+    first = llm.first_chat_index
+    assert first(NAMES_EMBEDDING_FIRST, CHAT_EMBEDDING_FIRST) == 2
+    assert first(NAMES_EMBEDDING_FIRST, {}) == 0 and first(NAMES_EMBEDDING_FIRST, None) == 0
+    assert first(NAMES_EMBEDDING_FIRST, {n: False for n in NAMES_EMBEDDING_FIRST}) == 0
+    assert first(["non-dice", "risponde"], {"risponde": True}) == 1
+    assert first([], CHAT_EMBEDDING_FIRST) == 0
+
+
+def test_local_opens_on_the_first_model_that_answers_not_on_an_embedding(monkeypatch):
+    at, _ = _sidebar(monkeypatch, Rete(), connection_type="Local (Ollama)",
+                     local=LocalList(LOCAL_EMBEDDING_FIRST))
+    assert _menu(at).options == NAMES_EMBEDDING_FIRST  # gli embedding restano nel menu, al loro posto
+    assert _menu(at).value == "llama3.2:3b"
+    assert at.session_state["_out"]["model"] == "llama3.2:3b"
+
+
+def test_remote_ollama_opens_on_the_first_model_that_answers(monkeypatch):
+    rete = Rete(**{"192.168.1.151:11434": _ollama()})
+    at, _ = _sidebar(monkeypatch, rete, lists={**LISTS, DOPEY: REMOTE_EMBEDDING_FIRST})
+    _server(at, "🤖 Ollama · Dopey")
+    _refresh_models(at)
+    assert _menu(at).options == NAMES_EMBEDDING_FIRST and _menu(at).value == "llama3.2:3b"
+    assert at.session_state["_out"] == {"model": "llama3.2:3b", "base_url": DOPEY}
+
+
+def test_without_capabilities_the_menu_still_opens_on_the_first(monkeypatch):
+    from_command = {**LOCAL_EMBEDDING_FIRST, "kind": "", "vision": {}, "chat": {},
+                    "source": "ollama list"}
+    at, _ = _sidebar(monkeypatch, Rete(), connection_type="Local (Ollama)",
+                     local=LocalList(from_command))
+    assert _menu(at).value == EMBED
+    rete = Rete(**{"192.168.1.151:11434": _ollama()})
+    plain = {**REMOTE_EMBEDDING_FIRST, "vision": {}, "chat": {}}
+    at, _ = _sidebar(monkeypatch, rete, lists={**LISTS, DOPEY: plain})
+    _server(at, "🤖 Ollama · Dopey")
+    _refresh_models(at)
+    assert _menu(at).value == EMBED
+
+
+def test_old_list_without_the_chat_field_still_opens_on_the_first(monkeypatch):
+    """Un elenco ricordato senza il campo «chat» (o un fetch finto che non lo dà)."""
+    rete = Rete(**{"192.168.1.151:11434": _ollama()})
+    at, _ = _sidebar(monkeypatch, rete)  # OLLAMA_LIST non ha «chat»
+    _server(at, "🤖 Ollama · Dopey")
+    _refresh_models(at)
+    assert _menu(at).value == "gpt-oss:20b"
+
+
+def test_when_no_model_answers_the_menu_opens_on_the_first(monkeypatch):
+    only = {"models": [EMBED, "nomic-embed-text:latest"], "kind": "ollama",
+            "vision": {EMBED: True}, "chat": {EMBED: False, "nomic-embed-text:latest": False},
+            "source": "http"}
+    at, _ = _sidebar(monkeypatch, Rete(), connection_type="Local (Ollama)", local=LocalList(only))
+    assert _menu(at).value == EMBED
+
+
+def test_openai_server_opens_on_its_first_model_as_before(monkeypatch):
+    rete = Rete(**{"192.168.1.21:8080": _unsloth(V1_NOTHING), "192.168.1.21:11434": _ollama()})
+    at, _ = _sidebar(monkeypatch, rete)
+    _refresh_models(at)
+    assert _menu(at).value == INKLING
+
+
+def test_the_user_choice_in_local_survives_redraw_and_refresh(monkeypatch):
+    rete = Rete(**{"localhost:11434": _ollama()})
+    at, _ = _sidebar(monkeypatch, rete, connection_type="Local (Ollama)",
+                     local=LocalList(LOCAL_EMBEDDING_FIRST))
+    _model(at, EMBED)  # l'utente vuole proprio l'embedding: resta
+    at.run()
+    assert _menu(at).value == EMBED
+    _click(at, "🔄 Aggiorna")
+    assert _menu(at).value == EMBED and at.session_state["_out"]["model"] == EMBED
+    _model(at, "gemma3:4b")
+    _click(at, "🔄 Aggiorna")
+    at.run()
+    assert _menu(at).value == "gemma3:4b"
+
+
+def test_the_user_choice_in_remote_survives_redraw_refresh_and_server_change(monkeypatch):
+    rete = Rete(**{"192.168.1.151:11434": _ollama(), "192.168.1.21:8080": _unsloth(V1_NOTHING),
+                   "192.168.1.21:11434": _ollama()})
+    at, _ = _sidebar(monkeypatch, rete, lists={**LISTS, DOPEY: REMOTE_EMBEDDING_FIRST})
+    _server(at, "🤖 Ollama · Dopey")
+    _refresh_models(at)
+    _model(at, EMBED)
+    at.run()
+    assert _menu(at).value == EMBED
+    _refresh_models(at)
+    assert _menu(at).value == EMBED
+    _server(at, "🦙 Unsloth · P6000")
+    _refresh_models(at)
+    _model(at, QWEN)
+    _server(at, "🤖 Ollama · Dopey")
+    assert _menu(at).value == EMBED and at.session_state["_out"]["model"] == EMBED
+    _server(at, "🦙 Unsloth · P6000")
+    assert _menu(at).value == QWEN
+
+
+def test_no_vision_mark_for_an_embedding_that_declares_vision(monkeypatch):
+    at, _ = _sidebar(monkeypatch, Rete(), connection_type="Local (Ollama)",
+                     local=LocalList(LOCAL_EMBEDDING_FIRST))
+    _model(at, EMBED)
+    assert not _has(at, VISION_MARK)  # dichiara «vision», ma non risponde alle domande
+    _model(at, "gemma3:4b")
+    assert _has(at, VISION_MARK)
+    _model(at, "llama3.2:3b")
+    assert not _has(at, VISION_MARK)
+
+
+def test_no_vision_mark_for_an_embedding_on_a_remote_ollama(monkeypatch):
+    rete = Rete(**{"192.168.1.151:11434": _ollama()})
+    at, _ = _sidebar(monkeypatch, rete, lists={**LISTS, DOPEY: REMOTE_EMBEDDING_FIRST})
+    _server(at, "🤖 Ollama · Dopey")
+    _refresh_models(at)
+    _model(at, EMBED)
+    assert not _has(at, VISION_MARK)
+    _model(at, "gemma3:4b")
+    assert _has(at, VISION_MARK)
+
+
+def test_vision_mark_stays_when_the_server_does_not_say_who_answers(monkeypatch):
+    """Un llama-server non ha «capabilities»: la riga resta com'era."""
+    rete = Rete(**{"192.168.1.21:8080": _unsloth(V1_NOTHING), "192.168.1.21:11434": _ollama()})
+    at, _ = _sidebar(monkeypatch, rete)
+    _refresh_models(at)
+    assert _has(at, VISION_MARK)
+
+
+def test_the_answer_about_images_for_sending_does_not_change(monkeypatch):
+    """È solo la riga: per l'invio vale ancora quello che dice il server."""
+    show = Show()
+    at = _verdict_sidebar(monkeypatch, show, LISTS, connection_type="Local (Ollama)",
+                          local=LocalList(LOCAL_EMBEDDING_FIRST))
+    _model(at, EMBED)
+    assert at.session_state["_verdict"] == (True, "server") and show.calls == []

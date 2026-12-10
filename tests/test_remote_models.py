@@ -47,7 +47,7 @@ def test_ollama_answers_with_one_call():
     s = FakeSession({("get", "/api/tags"): FakeResponse(200, TAGS)})
     got = fetch_remote_models(OLLAMA, session=s)
     assert got == {"models": ["gpt-oss:20b", "llama3.2:latest"], "kind": "ollama", "error": "",
-                   "vision": {}}  # v1.21.0: Ollama nell'elenco non dice chi accetta le immagini
+                   "vision": {}, "chat": {}}  # v1.21.0: Ollama nell'elenco non dice chi accetta le immagini
     assert _paths(s) == ["/api/tags"]
     assert "headers" not in s.calls[0]  # senza chiave, nessuna intestazione in più
     assert s.calls[0]["timeout"] == 10
@@ -85,7 +85,7 @@ def test_openai_compatible_server_404_then_v1_models():
     s = FakeSession({("get", "/v1/models"): FakeResponse(200, V1_MODELS)})  # /api/tags → 404
     got = fetch_remote_models(LLAMA_SERVER, session=s)
     # v1.21.0: «vision» è vuoto perché queste voci non hanno «architecture»
-    assert got == {"models": NOMI, "kind": "openai", "error": "", "vision": {}}
+    assert got == {"models": NOMI, "kind": "openai", "error": "", "vision": {}, "chat": {}}
     assert _paths(s) == ["/api/tags", "/v1/models"]
 
 
