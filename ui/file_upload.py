@@ -63,7 +63,7 @@ def is_vision_model(model_name: str) -> bool:
 # 🆕 v1.22.0 — anche Ollama lo dice già nell'elenco («capabilities» in
 # /api/tags): per un Remote host sta nello stesso «vision»; per «Local
 # (Ollama)», che ora chiede l'elenco via HTTP, in
-#   st.session_state["models_local_info"] = {"base_url", "kind", "vision"}
+#   st.session_state["models_local_info"] = {"base_url", "kind", "vision", "chat"}
 # /api/show resta per un Ollama che nell'elenco non lo dà.
 VISION_ASKED_KEY = "vision_asked"
 LOCAL_INFO_KEY = "models_local_info"
@@ -99,6 +99,28 @@ def known_vision(connection_type: str, model: str, base_url: str = "") -> Option
     if model in declared:
         return bool(declared[model])
     return (st.session_state.get(VISION_ASKED_KEY) or {}).get(base_url, {}).get(model)
+
+
+def known_chat(connection_type: str, model: str, base_url: str = "") -> Optional[bool]:
+    """
+    Quello che l'elenco ha GIÀ detto: il modello risponde alle domande
+    («completion»)? True, False, o None se il server non lo dice (un
+    llama-server, un Ollama vecchio). Non chiede niente a nessuno.
+    """
+    if not model or not base_url or connection_type not in ASKING_CONNECTIONS:
+        return None
+    return (_listed(connection_type, base_url).get("chat") or {}).get(model)
+
+
+def shows_vision_mark(connection_type: str, model: str, base_url: str = "") -> bool:
+    """
+    La riga «🖼️ legge le immagini» sotto il menu «Modello»: quando il server
+    ha già detto che il modello legge le immagini, e non ha detto che è un
+    modello che non risponde alle domande (un embedding con «vision»). È
+    solo la riga: la risposta sulle immagini per l'invio resta images_verdict.
+    """
+    return (known_vision(connection_type, model, base_url) is True
+            and known_chat(connection_type, model, base_url) is not False)
 
 
 def images_verdict(

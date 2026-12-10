@@ -23,7 +23,7 @@ from core.url_validator import is_blocked
 from core.egress import classify_destination, outside_label  # v1.16.0 P2
 from core.llm_client import REASONING_LEVELS, DEFAULT_REASONING_LEVEL  # v1.16.2
 from ui.file_upload import forget_vision_answers  # v1.21.0
-from ui.file_upload import LOCAL_INFO_KEY, VISION_MARK, known_vision  # v1.22.0
+from ui.file_upload import LOCAL_INFO_KEY, VISION_MARK, shows_vision_mark  # v1.22.0
 from ui.sidebar.loaded_models import (  # v1.22.0
     ask_loaded, forget_loaded, render_loaded_box, sibling_servers,
 )
@@ -142,7 +142,7 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
 
         # v1.22.0 — sotto il menu: il segno delle immagini, quando il server
         # l'ha già detto, e che cosa ha in memoria
-        if known_vision(connection_type, model, base_url):
+        if shows_vision_mark(connection_type, model, base_url):
             container.caption(VISION_MARK)
         render_loaded_box(container, connection_type, base_url, model=model,
                           kind=_local_kind(base_url))
@@ -343,7 +343,7 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
 
         # v1.22.0 — sotto il menu: il segno delle immagini, quando il server
         # l'ha già detto, e che cosa ha in memoria
-        if known_vision(connection_type, model, base_url):
+        if shows_vision_mark(connection_type, model, base_url):
             container.caption(VISION_MARK)
         render_loaded_box(container, connection_type, base_url, api_key,
                           model=model, kind=entry.get("kind", ""), siblings=siblings)
