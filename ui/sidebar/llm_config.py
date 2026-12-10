@@ -18,7 +18,7 @@ from config.settings import (
     get_api_key_message
 )
 from core import get_local_ollama_models
-from core.llm_client import fetch_local_models  # v1.22.0
+from core.llm_client import fetch_local_models, first_chat_index  # v1.22.0
 from core.url_validator import is_blocked
 from core.egress import classify_destination, outside_label  # v1.16.0 P2
 from core.llm_client import REASONING_LEVELS, DEFAULT_REASONING_LEVEL  # v1.16.2
@@ -47,6 +47,7 @@ def _load_local_models(base_url: str) -> list:
     st.session_state[LOCAL_INFO_KEY] = {
         "base_url": base_url, "kind": fetched.get("kind", ""),
         "vision": fetched.get("vision") or {},
+        "chat": fetched.get("chat") or {},
     }
     return fetched["models"]
 
@@ -128,8 +129,13 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
                 st.metric("", len(models_local))
 
         if models_local:
+            # Senza una scelta dell'utente il menu parte dal primo modello che
+            # risponde alle domande («completion»), non da un embedding; una
+            # scelta già fatta non si tocca
             prev = st.session_state.get("model_select")
-            idx = models_local.index(prev) if prev in models_local else 0
+            _info = st.session_state.get(LOCAL_INFO_KEY) or {}
+            idx = (models_local.index(prev) if prev in models_local
+                   else first_chat_index(models_local, _info.get("chat")))
             model = container.selectbox("Modello", models_local, index=idx, key="model_select")
         else:
             model = container.text_input("Modello", value="llama3.2")
@@ -297,7 +303,8 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
                         entry = {**entry, "models": _fetched["models"],
                                  "notice": _fetched["error"], "asked": True,
                                  "kind": _fetched.get("kind", ""),
-                                 "vision": _fetched.get("vision") or {}}
+                                 "vision": _fetched.get("vision") or {},
+                                 "chat": _fetched.get("chat") or {}}
                         by_url[base_url] = entry
                         forget_vision_answers(base_url)
                         # v1.22.0 — con l'elenco, che cosa c'è in memoria.
@@ -319,8 +326,10 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
                     st.metric("", len(models_remote))
 
             if models_remote:
+                # come in Local: senza una scelta, il primo che risponde
                 prev = entry.get("choice")
-                idx = models_remote.index(prev) if prev in models_remote else 0
+                idx = (models_remote.index(prev) if prev in models_remote
+                       else first_chat_index(models_remote, entry.get("chat")))
                 # la chiave del menu porta l'indirizzo: ogni server ha il suo
                 model = container.selectbox(
                     "Modello", models_remote, index=idx, key=f"model_select_remote::{base_url}"

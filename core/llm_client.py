@@ -72,14 +72,15 @@ def fetch_local_models(
 
     Returns:
         {"models": [...], "kind": "ollama" | "openai" | "", "vision": {...},
-         "source": "http" | "ollama list"}
+         "chat": {...}, "source": "http" | "ollama list"}
     """
     fetched = fetch_remote_models(base_url, timeout=timeout, session=session)
     if fetched["models"]:
         return {"models": fetched["models"], "kind": fetched["kind"],
-                "vision": fetched.get("vision") or {}, "source": "http"}
+                "vision": fetched.get("vision") or {},
+                "chat": fetched.get("chat") or {}, "source": "http"}
     names = (fallback or get_local_ollama_models)()
-    return {"models": names, "kind": "", "vision": {}, "source": "ollama list"}
+    return {"models": names, "kind": "", "vision": {}, "chat": {}, "source": "ollama list"}
 
 
 # 🆕 v1.20.0 — l'elenco dei modelli di un Remote host, anche se non è Ollama.
@@ -134,13 +135,15 @@ def fetch_remote_models(
 
     Returns:
         {"models": [...], "kind": "ollama" | "openai" | "", "error": "...",
-         "vision": {nome: True | False}}
+         "vision": {nome: True | False}, "chat": {nome: True | False}}
         «error» è una riga per l'utente, vuota se l'elenco è arrivato.
         «vision» (v1.21.0) dice, per i modelli di cui il server lo dichiara
         nell'elenco, se accettano le immagini: «architecture.input_modalities»
         in /v1/models, «capabilities» in /api/tags (v1.22.0). Un Ollama che
         nell'elenco non lo dà lascia il dizionario vuoto (vedi
         fetch_model_vision).
+        «chat» (v1.22.0) dice, per i modelli di un Ollama che porta
+        «capabilities», se rispondono alle domande («completion»).
         Non solleva eccezioni.
     """
     http = session or requests
@@ -151,7 +154,7 @@ def fetch_remote_models(
         kwargs["headers"] = {"Authorization": f"Bearer {api_key}"}
 
     def fail(reason: str) -> Dict[str, Any]:
-        return {"models": [], "kind": "", "vision": {},
+        return {"models": [], "kind": "", "vision": {}, "chat": {},
                 "error": f"Elenco dei modelli non disponibile: {reason}. {_MANUAL_HINT}"}
 
     steps = (
@@ -185,14 +188,17 @@ def fetch_remote_models(
                 names = None
         if names is not None:
             if not names:
-                return {"models": [], "kind": kind, "vision": {},
+                return {"models": [], "kind": kind, "vision": {}, "chat": {},
                         "error": f"Il server {where} risponde, ma non elenca nessun modello. "
                                  f"{_MANUAL_HINT}"}
             # v1.21.0 — dalla stessa risposta, chi accetta le immagini
             # v1.22.0 — anche Ollama, quando l'elenco porta «capabilities»
             vision = (_vision_from_openai_list(data) if kind == "openai"
                       else _vision_from_ollama_list(data))
-            return {"models": names, "kind": kind, "error": "", "vision": vision}
+            # v1.22.0 — e chi risponde alle domande («completion»): solo
+            # Ollama lo dice; serve a non proporre un modello di embedding
+            chat = _chat_from_ollama_list(data) if kind == "ollama" else {}
+            return {"models": names, "kind": kind, "error": "", "vision": vision, "chat": chat}
         codes.append(response.status_code)
 
     refused = next((c for c in codes if c in (401, 403)), None)
@@ -246,6 +252,32 @@ def _vision_from_ollama_list(data: Any) -> Dict[str, bool]:
         if isinstance(capabilities, list):
             vision[item["name"]] = "vision" in capabilities
     return vision
+
+
+def _chat_from_ollama_list(data: Any) -> Dict[str, bool]:
+    """Da /api/tags (v1.22.0): {nome: risponde alle domande}, cioè se fra le
+    «capabilities» c'è «completion». Solo per i modelli che le portano: un
+    modello di embedding ha «embedding» e non «completion»."""
+    chat: Dict[str, bool] = {}
+    items = data.get("models") if isinstance(data, dict) else None
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+            continue
+        capabilities = item.get("capabilities")
+        if isinstance(capabilities, list):
+            chat[item["name"]] = "completion" in capabilities
+    return chat
+
+
+def first_chat_index(models: List[str], chat: Optional[Dict[str, bool]]) -> int:
+    """
+    Da quale voce parte il menu «Modello» quando l'utente non ha ancora
+    scelto (v1.22.0): il primo modello che dichiara «completion». Se
+    l'elenco non lo dice per nessuno, o nessuno lo dichiara, il primo.
+    L'elenco e il suo ordine non cambiano.
+    """
+    chat = chat or {}
+    return next((i for i, name in enumerate(models) if chat.get(name) is True), 0)
 
 
 def fetch_model_vision(
