@@ -60,13 +60,67 @@ def is_vision_model(model_name: str) -> bool:
 # Quelle di /v1/models stanno con l'elenco, in models_remote_by_url[base_url]
 # («vision», scritto da «🔄 Aggiorna modelli»). Nessuna richiesta a ogni
 # ridisegno; «Aggiorna» butta via le risposte di quel server.
+# 🆕 v1.22.0 — anche Ollama lo dice già nell'elenco («capabilities» in
+# /api/tags): per un Remote host sta nello stesso «vision»; per «Local
+# (Ollama)», che ora chiede l'elenco via HTTP, in
+#   st.session_state["models_local_info"] = {"base_url", "kind", "vision", "chat"}
+# /api/show resta per un Ollama che nell'elenco non lo dà.
 VISION_ASKED_KEY = "vision_asked"
+LOCAL_INFO_KEY = "models_local_info"
 ASKING_CONNECTIONS = ("Local (Ollama)", "Remote host")
+VISION_MARK = "🖼️ legge le immagini"
 
 
 def forget_vision_answers(base_url: str) -> None:
     """Dimentica quello che un server ha detto sulle immagini (pulsante «Aggiorna»)."""
     st.session_state.get(VISION_ASKED_KEY, {}).pop(base_url, None)
+
+
+def _listed(connection_type: str, base_url: str) -> dict:
+    """Quello che l'elenco dei modelli ha detto di questo server: {kind, vision}."""
+    if connection_type == "Remote host":
+        return (st.session_state.get("models_remote_by_url") or {}).get(base_url) or {}
+    if connection_type == "Local (Ollama)":
+        info = st.session_state.get(LOCAL_INFO_KEY) or {}
+        return info if info.get("base_url") == base_url else {}
+    return {}
+
+
+def known_vision(connection_type: str, model: str, base_url: str = "") -> Optional[bool]:
+    """
+    Quello che il server ha GIÀ detto sulle immagini per questo modello
+    (v1.22.0): True, False, o None se ancora non si sa. Non chiede niente a
+    nessuno: guarda solo quello che la sessione ricorda. Serve alla riga
+    «🖼️ legge le immagini» sotto il menu «Modello».
+    """
+    if not model or not base_url or connection_type not in ASKING_CONNECTIONS:
+        return None
+    declared = _listed(connection_type, base_url).get("vision") or {}
+    if model in declared:
+        return bool(declared[model])
+    return (st.session_state.get(VISION_ASKED_KEY) or {}).get(base_url, {}).get(model)
+
+
+def known_chat(connection_type: str, model: str, base_url: str = "") -> Optional[bool]:
+    """
+    Quello che l'elenco ha GIÀ detto: il modello risponde alle domande
+    («completion»)? True, False, o None se il server non lo dice (un
+    llama-server, un Ollama vecchio). Non chiede niente a nessuno.
+    """
+    if not model or not base_url or connection_type not in ASKING_CONNECTIONS:
+        return None
+    return (_listed(connection_type, base_url).get("chat") or {}).get(model)
+
+
+def shows_vision_mark(connection_type: str, model: str, base_url: str = "") -> bool:
+    """
+    La riga «🖼️ legge le immagini» sotto il menu «Modello»: quando il server
+    ha già detto che il modello legge le immagini, e non ha detto che è un
+    modello che non risponde alle domande (un embedding con «vision»). È
+    solo la riga: la risposta sulle immagini per l'invio resta images_verdict.
+    """
+    return (known_vision(connection_type, model, base_url) is True
+            and known_chat(connection_type, model, base_url) is not False)
 
 
 def images_verdict(
@@ -78,10 +132,12 @@ def images_verdict(
     """
     Il modello accetta le immagini? E chi lo dice.
 
-    - Remote host, server compatibile con OpenAI: lo dice l'elenco già
-      chiesto con «Aggiorna modelli» (architecture.input_modalities).
-    - Remote host Ollama e Local (Ollama): una richiesta a /api/show per il
-      modello scelto, la prima volta; poi la risposta ricordata.
+    - Lo dice l'elenco dei modelli, quando lo porta: per un server
+      compatibile con OpenAI «architecture.input_modalities», per Ollama
+      «capabilities» (v1.22.0). Nessuna richiesta in più.
+    - Un Ollama che nell'elenco non lo dà, o un server a cui l'elenco non è
+      stato ancora chiesto: una richiesta a /api/show per il modello scelto,
+      la prima volta; poi la risposta ricordata.
     - Se il server non lo dice (o è il cloud, a cui non si chiede niente):
       l'elenco dei nomi di sempre.
 
@@ -97,12 +153,10 @@ def images_verdict(
         return by_name, "names"
 
     answer: Optional[bool] = None
-    entry = {}
-    if connection_type == "Remote host":
-        entry = (st.session_state.get("models_remote_by_url") or {}).get(base_url) or {}
-        declared = entry.get("vision") or {}
-        if model in declared:
-            answer = bool(declared[model])
+    entry = _listed(connection_type, base_url)
+    declared = entry.get("vision") or {}
+    if model in declared:
+        answer = bool(declared[model])
 
     # A un server che ha già dato l'elenco di /v1/models non si chiede
     # /api/show: non è Ollama. Negli altri casi (Ollama, o un server a cui

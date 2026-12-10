@@ -51,6 +51,38 @@ def get_local_ollama_models() -> List[str]:
         return []
 
 
+LOCAL_MODELS_TIMEOUT_S = 5
+
+
+def fetch_local_models(
+    base_url: str,
+    timeout: float = LOCAL_MODELS_TIMEOUT_S,
+    session: Any = None,
+    fallback: Any = None,
+) -> Dict[str, Any]:
+    """
+    L'elenco dei modelli di «Local (Ollama)» (v1.22.0): via HTTP a /api/tags
+    del Base URL, con «ollama list» come ripiego se la richiesta non riesce.
+
+    Via HTTP arrivano anche le «capabilities» (chi legge le immagini), e
+    l'elenco non dipende dal comando «ollama» nel PATH.
+
+    Args:
+        fallback: la funzione del ripiego (di serie get_local_ollama_models)
+
+    Returns:
+        {"models": [...], "kind": "ollama" | "openai" | "", "vision": {...},
+         "chat": {...}, "source": "http" | "ollama list"}
+    """
+    fetched = fetch_remote_models(base_url, timeout=timeout, session=session)
+    if fetched["models"]:
+        return {"models": fetched["models"], "kind": fetched["kind"],
+                "vision": fetched.get("vision") or {},
+                "chat": fetched.get("chat") or {}, "source": "http"}
+    names = (fallback or get_local_ollama_models)()
+    return {"models": names, "kind": "", "vision": {}, "chat": {}, "source": "ollama list"}
+
+
 # 🆕 v1.20.0 — l'elenco dei modelli di un Remote host, anche se non è Ollama.
 # Prima /api/tags (Ollama: una chiamata sola, come dalla 1.4.0); se il server
 # non è Ollama (404, un altro codice, una risposta che non è l'elenco di
@@ -103,11 +135,15 @@ def fetch_remote_models(
 
     Returns:
         {"models": [...], "kind": "ollama" | "openai" | "", "error": "...",
-         "vision": {nome: True | False}}
+         "vision": {nome: True | False}, "chat": {nome: True | False}}
         «error» è una riga per l'utente, vuota se l'elenco è arrivato.
         «vision» (v1.21.0) dice, per i modelli di cui il server lo dichiara
-        in /v1/models, se accettano le immagini; Ollama nell'elenco non lo
-        dice (vedi fetch_model_vision), e il dizionario resta vuoto.
+        nell'elenco, se accettano le immagini: «architecture.input_modalities»
+        in /v1/models, «capabilities» in /api/tags (v1.22.0). Un Ollama che
+        nell'elenco non lo dà lascia il dizionario vuoto (vedi
+        fetch_model_vision).
+        «chat» (v1.22.0) dice, per i modelli di un Ollama che porta
+        «capabilities», se rispondono alle domande («completion»).
         Non solleva eccezioni.
     """
     http = session or requests
@@ -118,7 +154,7 @@ def fetch_remote_models(
         kwargs["headers"] = {"Authorization": f"Bearer {api_key}"}
 
     def fail(reason: str) -> Dict[str, Any]:
-        return {"models": [], "kind": "", "vision": {},
+        return {"models": [], "kind": "", "vision": {}, "chat": {},
                 "error": f"Elenco dei modelli non disponibile: {reason}. {_MANUAL_HINT}"}
 
     steps = (
@@ -152,12 +188,17 @@ def fetch_remote_models(
                 names = None
         if names is not None:
             if not names:
-                return {"models": [], "kind": kind, "vision": {},
+                return {"models": [], "kind": kind, "vision": {}, "chat": {},
                         "error": f"Il server {where} risponde, ma non elenca nessun modello. "
                                  f"{_MANUAL_HINT}"}
             # v1.21.0 — dalla stessa risposta, chi accetta le immagini
-            vision = _vision_from_openai_list(data) if kind == "openai" else {}
-            return {"models": names, "kind": kind, "error": "", "vision": vision}
+            # v1.22.0 — anche Ollama, quando l'elenco porta «capabilities»
+            vision = (_vision_from_openai_list(data) if kind == "openai"
+                      else _vision_from_ollama_list(data))
+            # v1.22.0 — e chi risponde alle domande («completion»): solo
+            # Ollama lo dice; serve a non proporre un modello di embedding
+            chat = _chat_from_ollama_list(data) if kind == "ollama" else {}
+            return {"models": names, "kind": kind, "error": "", "vision": vision, "chat": chat}
         codes.append(response.status_code)
 
     refused = next((c for c in codes if c in (401, 403)), None)
@@ -176,7 +217,8 @@ def fetch_remote_models(
 # 🆕 v1.21.0 — le immagini: chiederlo al server invece che al nome.
 #   llama-server (e chi lo imita): in /v1/models ogni voce può avere
 #       "architecture": {"input_modalities": ["text", "image", ...]}
-#   Ollama: POST /api/show {"model": nome} → "capabilities": [..., "vision"]
+#   Ollama: "capabilities": [..., "vision"] già in /api/tags (v1.22.0); per
+#       un Ollama che nell'elenco non lo dà, POST /api/show {"model": nome}
 # Tre risposte: True, False, None. None vuol dire «non si sa» (il server non
 # lo dice, è spento, la risposta non si legge): lì decide chi chiama, con
 # l'elenco dei nomi di sempre (VISION_MODEL_PATTERNS).
@@ -195,6 +237,47 @@ def _vision_from_openai_list(data: Any) -> Dict[str, bool]:
         if isinstance(modalities, list):
             vision[item["id"]] = "image" in modalities
     return vision
+
+
+def _vision_from_ollama_list(data: Any) -> Dict[str, bool]:
+    """Da /api/tags (v1.22.0): {nome: accetta le immagini}, solo per i modelli
+    che nell'elenco portano «capabilities». Un Ollama che non lo dà: vuoto,
+    e si chiede /api/show (fetch_model_vision)."""
+    vision: Dict[str, bool] = {}
+    items = data.get("models") if isinstance(data, dict) else None
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+            continue
+        capabilities = item.get("capabilities")
+        if isinstance(capabilities, list):
+            vision[item["name"]] = "vision" in capabilities
+    return vision
+
+
+def _chat_from_ollama_list(data: Any) -> Dict[str, bool]:
+    """Da /api/tags (v1.22.0): {nome: risponde alle domande}, cioè se fra le
+    «capabilities» c'è «completion». Solo per i modelli che le portano: un
+    modello di embedding ha «embedding» e non «completion»."""
+    chat: Dict[str, bool] = {}
+    items = data.get("models") if isinstance(data, dict) else None
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+            continue
+        capabilities = item.get("capabilities")
+        if isinstance(capabilities, list):
+            chat[item["name"]] = "completion" in capabilities
+    return chat
+
+
+def first_chat_index(models: List[str], chat: Optional[Dict[str, bool]]) -> int:
+    """
+    Da quale voce parte il menu «Modello» quando l'utente non ha ancora
+    scelto (v1.22.0): il primo modello che dichiara «completion». Se
+    l'elenco non lo dice per nessuno, o nessuno lo dichiara, il primo.
+    L'elenco e il suo ordine non cambiano.
+    """
+    chat = chat or {}
+    return next((i for i, name in enumerate(models) if chat.get(name) is True), 0)
 
 
 def fetch_model_vision(
@@ -235,6 +318,221 @@ def fetch_model_vision(
     if not isinstance(capabilities, list):
         return None
     return "vision" in capabilities
+
+
+# 🆕 v1.22.0 — che cosa c'è in memoria sul server, e come si scarica.
+#   Ollama: GET /api/ps → per ogni modello «name», «size», «size_vram»,
+#       «expires_at». Si scarica con POST /api/generate
+#       {"model": nome, "keep_alive": 0} → «done_reason»: «unload».
+#   llama-server a più modelli: GET /v1/models → per ogni modello
+#       «status.value»: loaded, loading, sleeping, unloaded. Solo «loaded» e
+#       «loading» occupano la scheda. Si scarica con POST /models/unload
+#       {"model": nome} → {"success": true}. Quanta memoria occupa non lo dice.
+#   Un altro server compatibile con OpenAI, senza «status»: non si sa.
+# «status» porta anche «args» e «preset», con i percorsi dei file sulla
+# macchina: da qui escono solo il nome e lo stato, il resto non si tiene.
+LOADED_TIMEOUT_S = 5
+UNLOAD_TIMEOUT_S = 15
+_IN_MEMORY_STATES = ("loaded", "loading")
+
+
+def _loaded_from_ollama(data: Any) -> Optional[List[Dict[str, Any]]]:
+    """Da /api/ps: i modelli in memoria, o None se la risposta non è quella."""
+    if not isinstance(data, dict) or not isinstance(data.get("models"), list):
+        return None
+    loaded = []
+    for item in data["models"]:
+        if not isinstance(item, dict):
+            continue
+        name = item.get("name") or item.get("model")
+        if not isinstance(name, str) or not name:
+            continue
+        size = item.get("size")
+        size_vram = item.get("size_vram")
+        expires_at = item.get("expires_at")
+        loaded.append({
+            "name": name,
+            "state": "loaded",
+            "size": size if isinstance(size, int) and not isinstance(size, bool) else None,
+            "size_vram": (size_vram if isinstance(size_vram, int)
+                          and not isinstance(size_vram, bool) else None),
+            "expires_at": expires_at if isinstance(expires_at, str) else None,
+        })
+    return loaded
+
+
+def _loaded_from_openai(data: Any) -> Optional[List[Dict[str, Any]]]:
+    """Da /v1/models: i modelli «loaded» o «loading». None se nessuna voce
+    porta «status.value» (il server non lo dice) o la risposta non si legge."""
+    items = data.get("data") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        return None
+    says = False
+    loaded = []
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+            continue
+        status = item.get("status")
+        value = status.get("value") if isinstance(status, dict) else None
+        if not isinstance(value, str):
+            continue
+        says = True
+        if value in _IN_MEMORY_STATES:
+            # solo nome e stato: «args» e «preset» restano fuori
+            loaded.append({"name": item["id"], "state": value,
+                           "size": None, "size_vram": None, "expires_at": None})
+    return loaded if says else None
+
+
+def fetch_loaded_models(
+    base_url: str,
+    api_key: str = "",
+    kind: str = "",
+    timeout: float = LOADED_TIMEOUT_S,
+    session: Any = None,
+) -> Dict[str, Any]:
+    """
+    Chiede a un server quali modelli ha in memoria (v1.22.0).
+
+    Args:
+        base_url: l'indirizzo del server, con o senza «/v1»
+        api_key: la chiave del server, se ne ha una
+        kind: "ollama" | "openai" se si sa già (lo dice l'elenco dei
+            modelli); vuoto: si prova /api/ps e poi /v1/models
+        timeout: secondi d'attesa per ogni chiamata
+        session: chi fa le richieste (nei test, una finta)
+
+    Returns:
+        {"known": bool, "kind": "ollama" | "openai" | "", "models": [...],
+         "error": "..."}
+        - «known» vero: «models» è l'elenco dei modelli in memoria (anche
+          vuoto: nessuno). Ogni voce: «name», «state» (loaded | loading),
+          «size», «size_vram», «expires_at» (None quando il server non lo dà).
+        - «known» falso ed «error» vuoto: il server risponde ma non lo dice.
+        - «error» non vuoto: una riga per l'utente (spento, chiave, blocco).
+        Non solleva eccezioni.
+    """
+    http = session or requests
+    root = _server_root(base_url)
+    where = _host_label(root)
+    kwargs: Dict[str, Any] = {"timeout": timeout}
+    if api_key:
+        kwargs["headers"] = {"Authorization": f"Bearer {api_key}"}
+
+    def result(known: bool, found_kind: str = "", models: Any = None,
+               error: str = "") -> Dict[str, Any]:
+        return {"known": known, "kind": found_kind, "models": models or [], "error": error}
+
+    steps = [
+        ("ollama", root + "/api/ps", _loaded_from_ollama),
+        ("openai", root + "/v1/models", _loaded_from_openai),
+    ]
+    if kind in ("ollama", "openai"):
+        steps = [s for s in steps if s[0] == kind]
+
+    codes = []
+    answered_kind = ""
+    for step_kind, url, read in steps:
+        blocked, reason = is_blocked(url)
+        if blocked:
+            print(f"⚠️ Richiesta non eseguita verso {url}: {reason}")
+            return result(False, error=f"indirizzo bloccato per sicurezza ({reason})")
+        try:
+            response = http.get(url, **kwargs)
+        except requests.Timeout:
+            return result(False, error=f"{where} non ha risposto entro {timeout:g} secondi")
+        except requests.RequestException:
+            return result(False, error=f"{where} non risponde (server spento o indirizzo sbagliato)")
+        codes.append(response.status_code)
+        if response.status_code != 200:
+            continue
+        try:
+            data = response.json()
+        except Exception:
+            continue
+        loaded = read(data)
+        if loaded is not None:
+            return result(True, step_kind, loaded)
+        if step_kind == "openai" and isinstance(data, dict) and isinstance(data.get("data"), list):
+            # l'elenco c'è, ma senza «status»: il server non lo dice
+            answered_kind = "openai"
+
+    refused = next((c for c in codes if c in (401, 403)), None)
+    if refused:
+        if api_key:
+            return result(False, error=f"{where} ha rifiutato la chiave ({refused})")
+        return result(False, error=f"{where} chiede una chiave ({refused}): scrivila in «API Key»")
+    return result(False, answered_kind)
+
+
+def unload_model(
+    base_url: str,
+    model: str,
+    kind: str,
+    api_key: str = "",
+    timeout: float = UNLOAD_TIMEOUT_S,
+    session: Any = None,
+) -> Dict[str, Any]:
+    """
+    Scarica un modello dalla memoria del server (v1.22.0). Solo questo:
+    non carica, non cancella file. Il modello si ricarica da solo alla
+    domanda dopo.
+
+    Args:
+        kind: "ollama" (POST /api/generate, keep_alive 0) oppure "openai"
+            (llama-server: POST /models/unload); lo dice fetch_loaded_models
+
+    Returns:
+        {"ok": bool, "error": "..."}: «error» è una riga per l'utente.
+        Non solleva eccezioni.
+    """
+    root = _server_root(base_url)
+    where = _host_label(root)
+
+    def fail(reason: str) -> Dict[str, Any]:
+        return {"ok": False, "error": reason}
+
+    if not model:
+        return fail("manca il nome del modello")
+    if kind == "ollama":
+        url, body = root + "/api/generate", {"model": model, "keep_alive": 0}
+    elif kind == "openai":
+        url, body = root + "/models/unload", {"model": model}
+    else:
+        return fail("non si sa che tipo di server è: premi «🔄 Aggiorna stato» e riprova")
+
+    blocked, reason = is_blocked(url)
+    if blocked:
+        print(f"⚠️ Richiesta non eseguita verso {url}: {reason}")
+        return fail(f"indirizzo bloccato per sicurezza ({reason})")
+    kwargs: Dict[str, Any] = {"json": body, "timeout": timeout}
+    if api_key:
+        kwargs["headers"] = {"Authorization": f"Bearer {api_key}"}
+    try:
+        response = (session or requests).post(url, **kwargs)
+    except requests.Timeout:
+        return fail(f"{where} non ha risposto entro {timeout:g} secondi")
+    except requests.RequestException:
+        return fail(f"{where} non risponde (server spento o indirizzo sbagliato)")
+
+    code = response.status_code
+    if code in (401, 403):
+        if api_key:
+            return fail(f"{where} ha rifiutato la chiave ({code})")
+        return fail(f"{where} chiede una chiave ({code}): scrivila in «API Key»")
+    if code in (404, 405, 501):
+        if kind == "ollama":
+            return fail(f"{where} non conosce il modello o il comando ({code})")
+        return fail(f"{where} non conosce il comando per scaricare un modello ({code})")
+    if code != 200:
+        return fail(f"{where} ha risposto {code}")
+    try:
+        data = response.json()
+    except Exception:
+        data = None
+    if kind == "openai" and isinstance(data, dict) and data.get("success") is False:
+        return fail(f"{where} ha risposto che lo sgancio non è riuscito")
+    return {"ok": True, "error": ""}
 
 
 def get_remote_models(base_url: str, api_key: str = "") -> List[str]:

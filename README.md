@@ -6,7 +6,7 @@
 > *"Non semplifica il pensare, ma lo allena."*
 > — Carmelo Quartarone, Innovation Senior Developer @ Cloudia Research
 
-[![Version](https://img.shields.io/badge/version-1.21.0-blue.svg)](https://github.com/EnzoGitHub27/datapizza-streamlit-interface/releases/tag/v1.21.0)
+[![Version](https://img.shields.io/badge/version-1.22.0-blue.svg)](https://github.com/EnzoGitHub27/datapizza-streamlit-interface/releases/tag/v1.22.0)
 [![Python](https://img.shields.io/badge/python-3.10+-green.svg)](https://python.org)
 [![Streamlit](https://img.shields.io/badge/streamlit-1.53-red.svg)](https://streamlit.io)
 [![License](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
@@ -64,6 +64,10 @@ Dalla 1.16.0 c'è un **ambiente ibrido**, **opzionale e spento per default**: pr
 - ♻️ **Architettura modulare** - Codice organizzato in packages
 
 ---
+
+### 💾 Novità v1.22.0 — I modelli in memoria sul server, e come scaricarli
+
+Per **Local (Ollama)** e **Remote host**. Sotto il menu «Modello» un riquadro dice che cosa il server ha in memoria (con Ollama anche i GB sulla scheda e quando si scarica da solo), e accanto a ogni modello c'è «Scarica dalla memoria». Lo stato si chiede con un pulsante, non da solo: il riquadro dice a che ora risale. Se un'altra voce di `remote_servers.yaml` sta sulla stessa macchina e ha un modello in memoria, il riquadro lo dice. In più: se un modello legge le immagini ora l'app lo sa già dall'elenco di Ollama, e lo scrive sotto il menu («🖼️ legge le immagini»); in «Local» l'elenco dei modelli arriva via HTTP, e il menu c'è già all'apertura. Dettagli e limiti nel [CHANGELOG](CHANGELOG.md) e nel [manuale](MANUALE_DeepAiUG.md) (Cap. 12.5).
 
 ### 👁️ Novità v1.21.0 — La riga durante il caricamento, e le immagini chieste al server
 
@@ -443,7 +447,7 @@ Sistema completo per proteggere i tuoi documenti sensibili:
 
 ---
 
-## 🏗️ Architettura v1.21.0
+## 🏗️ Architettura v1.22.0
 
 ```
 datapizza-streamlit-interface/
@@ -508,7 +512,7 @@ datapizza-streamlit-interface/
 │
 ├── tests/                    # 📁 Test suite (pytest, servizi simulati)
 │   ├── conftest.py, fakes_http.py
-│   └── test_*.py             # 39 file: KB Chat, persistenza, egress, rizzo-pii, Annona, chat…
+│   └── test_*.py             # 40 file: KB Chat, persistenza, egress, rizzo-pii, Annona, chat…
 │
 ├── docs/                     # 📁 Documentazione
 │   ├── SPEC_v1.16.0_hybrid.md     # SPEC dell'ambiente ibrido
@@ -531,6 +535,7 @@ datapizza-streamlit-interface/
     │   └── session_map.py    # SessionMap + SessionMapAnalyzer (F2)
     └── sidebar/
         ├── llm_config.py
+        ├── loaded_models.py  # I modelli in memoria sul server e lo sgancio (v1.22.0)
         ├── knowledge_base.py
         ├── conversations.py
         ├── export_ui.py
