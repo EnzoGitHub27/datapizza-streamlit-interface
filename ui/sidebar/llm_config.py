@@ -21,6 +21,7 @@ from core import get_local_ollama_models
 from core.url_validator import is_blocked
 from core.egress import classify_destination, outside_label  # v1.16.0 P2
 from core.llm_client import REASONING_LEVELS, DEFAULT_REASONING_LEVEL  # v1.16.2
+from ui.file_upload import forget_vision_answers  # v1.21.0
 
 
 def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, float, int]:
@@ -80,6 +81,7 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
         with col_r:
             if st.button("🔄 Aggiorna", use_container_width=True):
                 st.session_state["models_local"] = get_local_ollama_models()
+                forget_vision_answers(base_url)  # v1.21.0
 
         models_local = st.session_state.get("models_local", get_local_ollama_models())
         if not st.session_state.get("models_local"):
@@ -239,9 +241,14 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
                                 base_url, api_key,
                                 timeout=settings.get("connection_timeout", 10),
                             )
+                        # v1.21.0 — con l'elenco, il tipo di server e chi
+                        # accetta le immagini; le risposte di prima si buttano
                         entry = {**entry, "models": _fetched["models"],
-                                 "notice": _fetched["error"], "asked": True}
+                                 "notice": _fetched["error"], "asked": True,
+                                 "kind": _fetched.get("kind", ""),
+                                 "vision": _fetched.get("vision") or {}}
                         by_url[base_url] = entry
+                        forget_vision_answers(base_url)
 
             models_remote = entry.get("models", [])
 

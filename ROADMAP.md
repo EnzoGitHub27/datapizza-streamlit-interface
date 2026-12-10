@@ -103,6 +103,7 @@ v1.0.0 ✅ (2026-01-01)          Base interface + Multi-provider
    ├─→ v1.19.0 ✅ (2026-12-08)  + 📂 Le cartelle escluse dal pannello; i nascosti fuori dall'indice; la KB Chat non lascia cartelle
    ├─→ v1.19.1 ✅ (2026-12-08)  + 🖼️ I PDF senza testo si vedono; la sorgente nuova, su una cartella che ha già un indice, lo aggiorna
    ├─→ v1.20.0 ✅ (2026-12-09)  + 🦙 Il menu dei modelli anche per un server che non è Ollama (llama-server, compatibile con OpenAI)
+   ├─→ v1.21.0 ✅ (2026-12-09)  + 👁️ La riga durante il caricamento del modello; le immagini chieste al server invece che al nome
    │
    ├─→ Ambiente ibrido, il seguito 📋  + strada C di Annona, prova dal vivo documentata, eventuale sblocco di RAG e upload con rizzo-pii
    │
@@ -120,6 +121,19 @@ v1.0.0 ✅ (2026-01-01)          Base interface + Multi-provider
 ---
 
 ## ✅ Completate
+
+### v1.21.0 — La riga durante il caricamento, e le immagini chieste al server ✅
+**Data:** 2026-12-09. Vale per «Local (Ollama)» e «Remote host».
+
+- [x] **Una riga accanto ai pallini** quando la risposta non comincia entro dieci secondi: «Il server potrebbe stare caricando il modello…»; non per il cloud
+- [x] **Se un modello accetta le immagini lo dice il server**: `architecture.input_modalities` di `/v1/models` (llama-server), `capabilities` di `/api/show` (Ollama); la risposta ricordata per server e modello; l'elenco dei nomi resta per quando il server non lo dice
+- [x] Test: `test_vision_from_server`
+
+Documentazione: `CHANGELOG.md` (`[1.21.0]`, con i limiti), Capitoli 12.2 e 13.1 di `MANUALE_DeepAiUG.md`
+
+Resta per un altro giro: mostrare il testo del ragionamento del modello.
+
+---
 
 ### v1.20.0 — Il menu dei modelli anche per un server che non è Ollama ✅
 **Data:** 2026-12-09. Vale per «Remote host».
@@ -562,7 +576,7 @@ Nessun altro file modificato.
 
 ---
 
-## 🛠️ Architettura Attuale (v1.20.0)
+## 🛠️ Architettura Attuale (v1.21.0)
 
 ```
 datapizza-streamlit-interface/
@@ -624,7 +638,7 @@ datapizza-streamlit-interface/
 │
 ├── tests/                    # Test suite (pytest)
 │   ├── conftest.py           # CPU, cartelle temporanee, protezione sui file aperti
-│   └── test_*.py             # 36 file
+│   └── test_*.py             # 39 file
 │
 ├── docs/                     # Documentazione (spec, ADR, audit, guide della KB Chat)
 │
