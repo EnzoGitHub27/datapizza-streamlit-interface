@@ -168,7 +168,7 @@ from ui.sidebar import render_socratic_mode_settings
 from ui.file_upload import (
     render_file_upload_widget,
     enrich_prompt_with_files,
-    is_vision_model,
+    images_verdict,
     store_pending_files,
     get_pending_files,
     clear_pending_files,
@@ -777,6 +777,8 @@ processed_files, has_images, upload_warning = render_file_upload_widget(
     current_model=model,
     key="chat_file_upload",
     outside=destination["outside"],  # v1.16.0 P2
+    base_url=base_url,  # v1.21.0 — le immagini: lo dice il server
+    api_key=api_key,
 )
 
 # Salva file in session_state per uso nel submit
@@ -882,7 +884,13 @@ if submit and user_input.strip():
             attachment_names = get_attachment_names(pending_files) if pending_files else None
             
             # 🆕 Arricchisci prompt con contenuto file
-            can_use_images = pending_has_images and is_vision_model(model)
+            # v1.21.0 — se il modello accetta le immagini lo dice il server
+            # (la risposta è già ricordata dal widget); fuori casa mai (ADR-0001)
+            can_use_images = (
+                pending_has_images
+                and not destination["outside"]
+                and images_verdict(connection_type, model, base_url, api_key)[0]
+            )
             enriched_input, images_data = enrich_prompt_with_files(
                 user_input.strip(),
                 pending_files,
@@ -1027,8 +1035,10 @@ Cita sempre le fonti quando usi informazioni dai documenti.
                 with st.chat_message("assistant"):
                     # v1.14.3 — Typing indicator: pallini animati prima del primo token
                     typing_placeholder = st.empty()
+                    # v1.21.0 — per Local e Remote host, dopo 10 secondi, anche la
+                    # riga «il server potrebbe stare caricando il modello»
                     with typing_placeholder:
-                        show_typing_indicator()
+                        show_typing_indicator(connection_type)
 
                     placeholder = st.empty()
                     response_text = ""

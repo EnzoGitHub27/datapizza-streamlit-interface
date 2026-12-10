@@ -19,6 +19,7 @@ from config import (
     VISION_MODEL_PATTERNS,
     MAX_FILE_SIZE_MB,
 )
+from core.llm_client import fetch_model_vision  # v1.21.0
 from core.file_processors import (
     ProcessedFile,
     process_multiple_files,
@@ -34,21 +35,105 @@ from core.file_processors import (
 
 def is_vision_model(model_name: str) -> bool:
     """
-    Verifica se il modello supporta input visivi (immagini).
-    
-    Usa pattern matching sui nomi comuni di modelli Vision.
-    
+    Verifica dal nome se il modello supporta input visivi (immagini).
+
+    Usa pattern matching sui nomi comuni di modelli Vision. Dalla 1.21.0 è
+    il ripiego: prima si chiede al server (images_verdict), e il nome conta
+    solo quando il server non lo dice.
+
     Args:
         model_name: Nome del modello Ollama/LLM
-        
+
     Returns:
-        True se il modello supporta immagini
+        True se il nome è fra quelli riconosciuti
     """
     if not model_name:
         return False
-    
+
     model_lower = model_name.lower()
     return any(pattern in model_lower for pattern in VISION_MODEL_PATTERNS)
+
+
+# 🆕 v1.21.0 — le immagini: chiederlo al server.
+# Le risposte di /api/show si ricordano nella sessione per server e modello:
+#   st.session_state["vision_asked"] = {base_url: {modello: True | False | None}}
+# Quelle di /v1/models stanno con l'elenco, in models_remote_by_url[base_url]
+# («vision», scritto da «🔄 Aggiorna modelli»). Nessuna richiesta a ogni
+# ridisegno; «Aggiorna» butta via le risposte di quel server.
+VISION_ASKED_KEY = "vision_asked"
+ASKING_CONNECTIONS = ("Local (Ollama)", "Remote host")
+
+
+def forget_vision_answers(base_url: str) -> None:
+    """Dimentica quello che un server ha detto sulle immagini (pulsante «Aggiorna»)."""
+    st.session_state.get(VISION_ASKED_KEY, {}).pop(base_url, None)
+
+
+def images_verdict(
+    connection_type: str,
+    model: str,
+    base_url: str = "",
+    api_key: str = "",
+) -> Tuple[bool, str]:
+    """
+    Il modello accetta le immagini? E chi lo dice.
+
+    - Remote host, server compatibile con OpenAI: lo dice l'elenco già
+      chiesto con «Aggiorna modelli» (architecture.input_modalities).
+    - Remote host Ollama e Local (Ollama): una richiesta a /api/show per il
+      modello scelto, la prima volta; poi la risposta ricordata.
+    - Se il server non lo dice (o è il cloud, a cui non si chiede niente):
+      l'elenco dei nomi di sempre.
+
+    Con sì o no vale il server, anche contro il nome.
+
+    Returns:
+        (accetta, fonte): fonte è "server" oppure "names"
+    """
+    if not model:
+        return False, "names"
+    by_name = is_vision_model(model)
+    if connection_type not in ASKING_CONNECTIONS or not base_url:
+        return by_name, "names"
+
+    answer: Optional[bool] = None
+    entry = {}
+    if connection_type == "Remote host":
+        entry = (st.session_state.get("models_remote_by_url") or {}).get(base_url) or {}
+        declared = entry.get("vision") or {}
+        if model in declared:
+            answer = bool(declared[model])
+
+    # A un server che ha già dato l'elenco di /v1/models non si chiede
+    # /api/show: non è Ollama. Negli altri casi (Ollama, o un server a cui
+    # l'elenco non è stato ancora chiesto) una richiesta, poi si ricorda.
+    if answer is None and entry.get("kind") != "openai":
+        asked = st.session_state.setdefault(VISION_ASKED_KEY, {}).setdefault(base_url, {})
+        if model not in asked:
+            asked[model] = fetch_model_vision(base_url, model, api_key)
+        answer = asked[model]
+
+    if answer is None:
+        return by_name, "names"
+    return answer, "server"
+
+
+def no_vision_warning(model: str, source: str) -> str:
+    """L'avviso quando ci sono immagini e il modello non le prende."""
+    if source == "server":
+        return (
+            f"⚠️ **Immagini rilevate** ma il modello `{model}` non supporta Vision: "
+            "lo dice il server.\n\n"
+            "Le immagini verranno **ignorate**. Per analizzarle scegli un modello "
+            "che accetta le immagini."
+        )
+    return (
+        f"⚠️ **Immagini rilevate**, ma non risulta che il modello `{model}` supporti Vision: "
+        "il server non lo dice, e il nome non è fra quelli riconosciuti "
+        "(LLaVA, Granite3.2-Vision, Moondream, BakLLaVA…).\n\n"
+        "Le immagini verranno **ignorate**. Se il server era spento o l'elenco "
+        "non è aggiornato, premi «🔄 Aggiorna» accanto ai modelli e riprova."
+    )
 
 
 # ============================================================================
@@ -180,6 +265,8 @@ def render_file_upload_widget(
     current_model: str,
     key: str = "chat_file_upload",
     outside: Optional[bool] = None,  # v1.16.0 P2
+    base_url: str = "",  # v1.21.0
+    api_key: str = "",  # v1.21.0
 ) -> Tuple[List[ProcessedFile], bool, Optional[str]]:
     """
     Renderizza il widget di upload file con controlli privacy.
@@ -193,6 +280,8 @@ def render_file_upload_widget(
         key: Chiave univoca per st.file_uploader
         outside: True se la destinazione reale è fuori casa (core.egress);
             None = come prima, decide l'etichetta «Cloud provider»
+        base_url, api_key: il server e la sua chiave, per chiedergli se il
+            modello accetta le immagini (v1.21.0); senza, decide il nome
         
     Returns:
         Tuple:
@@ -229,7 +318,7 @@ def render_file_upload_widget(
         help=(
             f"Max {MAX_FILE_SIZE_MB}MB per file.\n"
             "📄 Documenti: PDF, TXT, MD, DOCX → testo aggiunto al messaggio\n"
-            "🖼️ Immagini: PNG, JPG → richiede modello Vision (es. LLaVA)"
+            "🖼️ Immagini: PNG, JPG → richiede un modello che accetta le immagini"
         ),
         label_visibility="collapsed"
     )
@@ -252,16 +341,14 @@ def render_file_upload_widget(
         _mark_documents_uploaded(valid_filenames)
     
     # ========== CONTROLLO MODELLO VISION ==========
-    model_is_vision = is_vision_model(current_model)
-    
+    # v1.21.0 — lo dice il server; lo si chiede solo se ci sono immagini
+    model_is_vision, vision_source = (
+        images_verdict(connection_type, current_model, base_url, api_key)
+        if images else (False, "names")
+    )
+
     if images and not model_is_vision:
-        st.warning(
-            f"⚠️ **Immagini rilevate** ma il modello `{current_model}` non supporta Vision.\n\n"
-            "Le immagini verranno **ignorate**. Per analizzare immagini usa un modello Vision:\n"
-            "• LLaVA, LLaVA-Llama3\n"
-            "• Granite3.2-Vision\n"
-            "• Moondream, BakLLaVA"
-        )
+        st.warning(no_vision_warning(current_model, vision_source))
         # Rimuovi immagini dalla lista
         processed_files = documents + errors
         has_valid_images = False

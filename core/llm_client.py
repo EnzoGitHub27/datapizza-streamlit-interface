@@ -102,8 +102,12 @@ def fetch_remote_models(
         session: chi fa le richieste (requests di serie; nei test, una finta)
 
     Returns:
-        {"models": [...], "kind": "ollama" | "openai" | "", "error": "..."}
+        {"models": [...], "kind": "ollama" | "openai" | "", "error": "...",
+         "vision": {nome: True | False}}
         «error» è una riga per l'utente, vuota se l'elenco è arrivato.
+        «vision» (v1.21.0) dice, per i modelli di cui il server lo dichiara
+        in /v1/models, se accettano le immagini; Ollama nell'elenco non lo
+        dice (vedi fetch_model_vision), e il dizionario resta vuoto.
         Non solleva eccezioni.
     """
     http = session or requests
@@ -114,7 +118,7 @@ def fetch_remote_models(
         kwargs["headers"] = {"Authorization": f"Bearer {api_key}"}
 
     def fail(reason: str) -> Dict[str, Any]:
-        return {"models": [], "kind": "",
+        return {"models": [], "kind": "", "vision": {},
                 "error": f"Elenco dei modelli non disponibile: {reason}. {_MANUAL_HINT}"}
 
     steps = (
@@ -139,17 +143,21 @@ def fetch_remote_models(
             return fail(f"{where} non risponde (server spento o indirizzo sbagliato)")
 
         names = None
+        data = None
         if response.status_code == 200:
             try:
-                names = _names_from(response.json(), list_key, name_key)
+                data = response.json()
+                names = _names_from(data, list_key, name_key)
             except Exception:
                 names = None
         if names is not None:
             if not names:
-                return {"models": [], "kind": kind,
+                return {"models": [], "kind": kind, "vision": {},
                         "error": f"Il server {where} risponde, ma non elenca nessun modello. "
                                  f"{_MANUAL_HINT}"}
-            return {"models": names, "kind": kind, "error": ""}
+            # v1.21.0 — dalla stessa risposta, chi accetta le immagini
+            vision = _vision_from_openai_list(data) if kind == "openai" else {}
+            return {"models": names, "kind": kind, "error": "", "vision": vision}
         codes.append(response.status_code)
 
     refused = next((c for c in codes if c in (401, 403)), None)
@@ -163,6 +171,70 @@ def fetch_remote_models(
         f"{where} ha risposto {codes[0]} a /api/tags e {codes[1]} a /v1/models: "
         "non è Ollama né un server compatibile con OpenAI, o l'indirizzo è sbagliato"
     )
+
+
+# 🆕 v1.21.0 — le immagini: chiederlo al server invece che al nome.
+#   llama-server (e chi lo imita): in /v1/models ogni voce può avere
+#       "architecture": {"input_modalities": ["text", "image", ...]}
+#   Ollama: POST /api/show {"model": nome} → "capabilities": [..., "vision"]
+# Tre risposte: True, False, None. None vuol dire «non si sa» (il server non
+# lo dice, è spento, la risposta non si legge): lì decide chi chiama, con
+# l'elenco dei nomi di sempre (VISION_MODEL_PATTERNS).
+VISION_TIMEOUT_S = 5
+
+
+def _vision_from_openai_list(data: Any) -> Dict[str, bool]:
+    """Da /v1/models: {nome: accetta le immagini}, solo per chi lo dichiara."""
+    vision: Dict[str, bool] = {}
+    items = data.get("data") if isinstance(data, dict) else None
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+            continue
+        architecture = item.get("architecture")
+        modalities = architecture.get("input_modalities") if isinstance(architecture, dict) else None
+        if isinstance(modalities, list):
+            vision[item["id"]] = "image" in modalities
+    return vision
+
+
+def fetch_model_vision(
+    base_url: str,
+    model: str,
+    api_key: str = "",
+    timeout: float = VISION_TIMEOUT_S,
+    session: Any = None,
+) -> Optional[bool]:
+    """
+    Chiede a Ollama se un modello accetta le immagini (v1.21.0).
+
+    Una richiesta sola, per il modello dato: POST /api/show, campo
+    «capabilities». Stesso blocco SSRF e stessa chiave dell'elenco.
+
+    Returns:
+        True se fra le capacità c'è «vision», False se non c'è, None se non
+        si sa (indirizzo bloccato, server spento o che non è Ollama, errore,
+        risposta senza «capabilities»). Non solleva eccezioni.
+    """
+    if not model:
+        return None
+    url = _server_root(base_url) + "/api/show"
+    blocked, reason = is_blocked(url)
+    if blocked:
+        print(f"⚠️ Richiesta non eseguita verso {url}: {reason}")
+        return None
+    kwargs: Dict[str, Any] = {"json": {"model": model}, "timeout": timeout}
+    if api_key:
+        kwargs["headers"] = {"Authorization": f"Bearer {api_key}"}
+    try:
+        response = (session or requests).post(url, **kwargs)
+        if response.status_code != 200:
+            return None
+        capabilities = response.json().get("capabilities")
+    except Exception:
+        return None
+    if not isinstance(capabilities, list):
+        return None
+    return "vision" in capabilities
 
 
 def get_remote_models(base_url: str, api_key: str = "") -> List[str]:

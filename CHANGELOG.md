@@ -9,6 +9,49 @@ e il progetto aderisce a [Semantic Versioning](https://semver.org/lang/it/).
 ## [Unreleased]
 
 ---
+## [1.21.0] — 2026-12-09
+
+La riga durante il caricamento, e le immagini chieste al server (giro 19). Sono due dei limiti scritti nella 1.20.0. Con un modello da caricare la chat mostrava solo i tre pallini, anche per un minuto, senza dire niente. E se un modello accetta le immagini l'app lo decideva dal nome, con un elenco di undici nomi (LLaVA, Moondream, Granite Vision…): un modello come `gemma4:26b-a4b` o `unsloth/Qwen4-35B-A3B-GGUF:Q4_K_M`, che le immagini le accetta, se le vedeva scartare.
+
+> **Le immagini partono sempre e solo verso una destinazione in casa** (Ollama locale, server in LAN o Tailscale): questo non cambia. Cambia come l'app riconosce il modello, non dove le immagini possono andare.
+
+> **Per i fornitori cloud non cambia niente:** nessuna riga nuova, nessuna richiesta in più.
+
+### Aggiunto
+- **Una riga accanto ai pallini quando la prima risposta tarda** (`ui/chat.py`, `ui/styles.py`). Con «Local (Ollama)» e «Remote host», se dopo dieci secondi la risposta non è cominciata, accanto ai tre pallini compare: «Il server potrebbe stare caricando il modello: la prima risposta può chiedere anche un minuto.» Sparisce con i pallini, al primo testo. Prima dei dieci secondi non si vede niente di nuovo. La riga è già nella pagina, nascosta, e la fa comparire il foglio di stile: mentre aspetta la risposta l'app non può ridisegnare niente. Il tempo massimo d'attesa e i tentativi del client non cambiano
+- **Se un modello accetta le immagini lo dice il server** (`core/llm_client.py`: `fetch_model_vision`, e `fetch_remote_models` che ora torna anche «vision»; `ui/file_upload.py`: `images_verdict`):
+  - un server compatibile con OpenAI (`llama-server` di llama.cpp) lo scrive in `/v1/models`, nel campo `architecture.input_modalities` di ogni modello: l'app lo legge dalla stessa risposta che dà già i nomi, con «🔄 Aggiorna modelli». Nessuna richiesta in più
+  - a Ollama, in «Remote host» e in «Local», l'app lo chiede con `/api/show` (campo `capabilities`: serve `vision`): una richiesta per il modello scelto, la prima volta che c'è un'immagine da mandare, non una per ogni modello dell'elenco
+- **La risposta si ricorda per server e per modello**, finché la pagina è aperta: nessuna richiesta a ogni ridisegno. «🔄 Aggiorna modelli» (in Local: «🔄 Aggiorna») la rinfresca. Cambiando server o modello non resta quella di prima
+- La chiave del campo «API Key (opzionale)» e il blocco di sicurezza sugli indirizzi valgono anche per `/api/show`, come per l'elenco
+
+### Cambiato
+- **Con sì o con no vale il server, anche contro il nome.** Un modello che si chiama `llava` ma a cui il server dice no non riceve le immagini; un modello con un nome qualsiasi a cui il server dice sì le riceve
+- **Quando il server non lo dice, decide il nome, come prima** (`VISION_MODEL_PATTERNS`, non cambiato): un Ollama vecchio senza `capabilities`, un server spento o che risponde con un errore, una voce di `/v1/models` senza `architecture`, un `llama-server` a cui l'elenco non è stato ancora chiesto
+- **L'avviso dice chi l'ha detto.** Se il server dice no: «⚠️ **Immagini rilevate** ma il modello `…` non supporta Vision: lo dice il server.» Se il server non lo dice e il nome non è fra quelli riconosciuti: «⚠️ **Immagini rilevate**, ma non risulta che il modello `…` supporti Vision: il server non lo dice, e il nome non è fra quelli riconosciuti…», con l'invito a premere «🔄 Aggiorna»
+- **Al momento dell'invio le immagini non partono mai verso una destinazione fuori casa**, qualunque cosa dica il server (`app.py`). Già prima il riquadro degli allegati fuori casa era disabilitato, quindi un'immagine non poteva restare in attesa; ora il controllo c'è anche nel punto da cui la domanda parte
+- La riga dell'attesa ha il suo colore (il verde chiaro del tema), non quello del tema di Streamlit: l'app tiene il fondale scuro anche con il tema chiaro, e un testo scuro non si leggerebbe
+- Versione 1.21.0 (`config/constants.py`, `pyproject.toml`); il banner «✨ Novità» presenta le immagini e la riga
+
+### Limiti
+- **La riga non sa che cosa fa il server.** Compare dopo dieci secondi senza risposta, qualunque sia il motivo: un modello che si carica, ma anche un modello che ragiona a lungo o un server occupato da un'altra richiesta. Per questo dice «potrebbe». Non mostra quanto manca
+- **Il server dice se il modello accetta le immagini, non se le legge bene.** Provato il 09/12/2026 con un'immagine fatta apposta (una scritta e due forme colorate), una prova per modello: hanno risposto giusto Qwen4 35B, Gemma 4 12B, Inkling 2 Mini e Nemotron 3.5 Bolt su un `llama-server`, Gemma 4 26B su un altro `llama-server` e su Ollama. Con immagini più difficili non l'ho provato
+- **Un `llama-server` a cui non hai chiesto l'elenco:** se scrivi il nome del modello a mano senza premere «🔄 Aggiorna modelli», l'app non sa che server è, prova con `/api/show`, non ottiene risposta e decide dal nome. Premuto il pulsante, lo sa
+- **Un server spento al momento della domanda resta «non si sa»** finché non premi «🔄 Aggiorna»: l'app non richiede da sola. Con un server che non risponde la pagina può restare ferma fino a 5 secondi, una volta per server e modello
+- **Audio e video:** alcuni modelli li dichiarano (`audio`, `video`). L'app guarda solo `image`, e gli allegati restano documenti e immagini
+- **Con il gateway di Annona** la risposta non arriva in streaming e i pallini non ci sono: lì la riga non compare
+- **Il testo del ragionamento continua a non vedersi** (limite della 1.20.0): è per un'altra versione
+- **Il tema chiaro di Streamlit non è un tema dell'app:** il fondale resta scuro e molti testi si leggono male. Era già così; la riga nuova si legge in tutti e due i casi
+
+### Test
+- `tests/test_vision_from_server.py` (52), con la sessione finta di `tests/fakes_http.py`: l'HTML dei pallini con la riga per Local e Remote host e senza per il cloud; il foglio di stile che la tiene nascosta per dieci secondi; l'app che passa ai pallini il tipo di connessione; un server OpenAI che dichiara `image`, uno che non lo dichiara, una voce senza `architecture` o con un `architecture` che non si legge; Ollama con e senza `vision`; `/api/show` che dà errore, non risponde o non si legge (vale il nome); il server che dice no a un nome dell'elenco e sì a un nome sconosciuto; una richiesta sola per due ridisegni, anche quando la risposta è «non si sa»; «Aggiorna modelli» e «Aggiorna» che richiedono; il cambio di server, e la risposta di un server che non segue a un altro; la chiave mandata; l'indirizzo bloccato; il cloud a cui non si chiede niente; l'app intera che verso un indirizzo pubblico manda solo il testo anche con un'immagine in attesa e un server che direbbe sì; il riquadro degli allegati nei tre casi, con i due avvisi; nessuna richiesta senza immagini
+- `tests/test_remote_models.py` (44): **il test che nella 1.20.0 fissava il limite delle immagini è cambiato.** Dal nome quei tre modelli restano non riconosciuti, ma ora il test verifica che lo dica il server. Due test dell'elenco ora si aspettano anche il campo «vision»
+- La suite: 642 test, verdi con il limite di 1024 file aperti
+
+### Documentazione
+- Manuale (intestazione; Cap. 11.2, 12.2, 13.1 riscritto sui modelli Vision; Appendice A e B), README (novità, i file di test sono 39), `ROADMAP.md` (la 1.21.0; i file di test erano fermi a 36)
+
+---
 ## [1.20.0] — 2026-12-09
 
 Il menu dei modelli anche per un server che non è Ollama (giro 18). «Remote host» parla da sempre il protocollo di OpenAI, quindi la chat funzionava già con un `llama-server` di llama.cpp: bastava scrivere a mano il nome del modello. Ma l'elenco dei modelli l'app lo chiedeva solo a Ollama: con un altro server «🔄 Aggiorna modelli» non trovava niente, senza dire perché, e un nome come `unsloth/Qwen4-35B-A3B-GGUF:Q4_K_M` andava scritto lettera per lettera.

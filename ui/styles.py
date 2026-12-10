@@ -4,6 +4,7 @@
 # 🆕 v1.9.1: Bubble colors use Streamlit CSS variables for automatic theming
 # 🆕 v1.9.1: Typography rules for HTML content rendered inside bubbles
 # 🆕 v1.14.3: Typing indicator animato (bounce teal)
+# 🆕 v1.21.0: la riga dell'attesa accanto ai pallini, dopo 10 secondi
 # 🆕 v1.15.4: Bolle sui contenitori con key (classe st-key-<ruolo>-bubble-N),
 #             i blocchi di codice usano lo stile nativo di Streamlit
 # ============================================================================
@@ -117,6 +118,29 @@ MAIN_CSS = """
 @keyframes typing-bounce {
     0%, 60%, 100% { transform: translateY(0); opacity: 0.4; }
     30%            { transform: translateY(-6px); opacity: 1; }
+}
+
+/* ── La riga dell'attesa (v1.21.0) ─────────────────────────────────────── */
+/* È nell'HTML dei pallini fin dall'inizio, nascosta: compare dopo 10 s,   */
+/* quando la risposta non è ancora cominciata (il server sta forse         */
+/* caricando il modello). Il colore è scritto qui (il verde chiaro del     */
+/* tema Matrix) e non ereditato: ui/style.py tiene il fondale scuro anche  */
+/* con il tema chiaro di Streamlit, e un testo scuro non si leggerebbe.    */
+
+.typing-indicator { flex-wrap: wrap; }
+.typing-hint {
+    margin-left: 10px;
+    font-size: 0.9rem;
+    font-style: italic;
+    color: #c8ffd4;
+    visibility: hidden;
+    opacity: 0;
+    animation: typing-hint-in 0.8s ease-in 10s forwards;
+}
+
+@keyframes typing-hint-in {
+    from { visibility: visible; opacity: 0; }
+    to   { visibility: visible; opacity: 0.8; }
 }
 
 /* ── Light theme overrides ─────────────────────────────────────────────── */

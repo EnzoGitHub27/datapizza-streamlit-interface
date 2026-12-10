@@ -201,16 +201,43 @@ def render_empty_state():
 
 # ── v1.14.3 — Typing indicator + Auto-scroll ────────────────────────────────
 
-def show_typing_indicator():
+# 🆕 v1.21.0 — la riga che compare accanto ai pallini se la risposta tarda.
+# Streamlit resta fermo mentre aspetta il primo pezzo di risposta, quindi la
+# riga non può arrivare da Python: è già nell'HTML, nascosta, e la fa comparire
+# il CSS dopo LOADING_HINT_DELAY_S secondi (ui/styles.py). Sparisce con i
+# pallini, al primo testo.
+LOADING_HINT_TEXT = (
+    "Il server potrebbe stare caricando il modello: "
+    "la prima risposta può chiedere anche un minuto."
+)
+# Solo dove un'attesa lunga può essere un caricamento: non per il cloud.
+LOADING_HINT_CONNECTIONS = ("Local (Ollama)", "Remote host")
+
+
+def typing_indicator_html(connection_type: str = "") -> str:
+    """L'HTML dei pallini; per Local e Remote host anche la riga dell'attesa."""
+    hint = ""
+    if connection_type in LOADING_HINT_CONNECTIONS:
+        hint = f'<div class="typing-hint">{LOADING_HINT_TEXT}</div>'
+    return (
+        '<div class="typing-indicator">'
+        "<span></span><span></span><span></span>"
+        f"{hint}"
+        "</div>"
+    )
+
+
+def show_typing_indicator(connection_type: str = ""):
     """
     Mostra tre pallini animati (typing indicator) nell'area chat.
     Usa il colore teal del tema Matrix DeepAiUG.
+
+    Args:
+        connection_type: con «Local (Ollama)» o «Remote host», dopo una decina
+            di secondi accanto ai pallini compare la riga del caricamento
+            (v1.21.0). Senza, o con il cloud, solo i pallini.
     """
-    st.markdown("""
-    <div class="typing-indicator">
-        <span></span><span></span><span></span>
-    </div>
-    """, unsafe_allow_html=True)
+    st.markdown(typing_indicator_html(connection_type), unsafe_allow_html=True)
 
 
 def inject_scroll_to_bottom():
