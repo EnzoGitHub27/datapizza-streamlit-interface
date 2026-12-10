@@ -93,6 +93,34 @@ def _kb_in_cartelle_temporanee(monkeypatch, tmp_path_factory):
     )
 
 
+@pytest.fixture(autouse=True)
+def _i_modelli_senza_rete(monkeypatch):
+    """
+    v1.22.0 — Nessun test parla con un server vero per l'elenco di «Local»,
+    per lo stato della memoria o per lo sgancio. Dalla 1.22.0 la sidebar
+    chiede l'elenco di «Local» via HTTP a localhost e, con «Aggiorna modelli»,
+    lo stato al server scelto: senza questo, un test che preme il pulsante
+    scriverebbe a un indirizzo vero della rete di casa.
+
+    Di serie: l'elenco di «Local» viene dal ripiego («ollama list», che i test
+    sostituiscono), lo stato è «il server non lo dice», lo sgancio non parte.
+    I test di tests/test_loaded_models.py mettono al loro posto un server finto.
+    """
+    def elenco_locale(base_url, timeout=5, session=None, fallback=None):
+        return {"models": list((fallback or (lambda: []))()), "kind": "",
+                "vision": {}, "source": "ollama list"}
+
+    monkeypatch.setattr("ui.sidebar.llm_config.fetch_local_models", elenco_locale)
+    monkeypatch.setattr(
+        "ui.sidebar.loaded_models.fetch_loaded_models",
+        lambda *a, **k: {"known": False, "kind": "", "models": [], "error": ""},
+    )
+    monkeypatch.setattr(
+        "ui.sidebar.loaded_models.unload_model",
+        lambda *a, **k: {"ok": False, "error": "nei test lo sgancio non parte"},
+    )
+
+
 def _troppi_file_aperti():
     return _file_aperti_massimo["numero"] > SOGLIA_FILE_APERTI
 
