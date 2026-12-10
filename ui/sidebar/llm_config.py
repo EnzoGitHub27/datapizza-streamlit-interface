@@ -43,6 +43,7 @@ def _load_local_models(base_url: str) -> list:
     """
     fetched = fetch_local_models(base_url, fallback=get_local_ollama_models)
     st.session_state["models_local"] = fetched["models"]
+    st.session_state["models_local_asked"] = True
     st.session_state[LOCAL_INFO_KEY] = {
         "base_url": base_url, "kind": fetched.get("kind", ""),
         "vision": fetched.get("vision") or {},
@@ -113,11 +114,14 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
                 if not blocked:
                     ask_loaded(base_url, kind=_local_kind(base_url))
 
-        # L'elenco si chiede una volta per sessione, poi solo con il pulsante
-        # (prima «ollama list» partiva a ogni ridisegno della pagina)
-        if "models_local" not in st.session_state:
+        # L'elenco si chiede una volta per sessione, poi solo con il pulsante.
+        # Prima «ollama list» partiva a ogni ridisegno della pagina, e il suo
+        # elenco non arrivava mai al menu: app.py apre la sessione con
+        # models_local = [], e con la chiave già presente il menu restava un
+        # campo di testo fino al primo «🔄 Aggiorna».
+        if not st.session_state.get("models_local") and not st.session_state.get("models_local_asked"):
             _load_local_models(base_url)
-        models_local = st.session_state["models_local"]
+        models_local = st.session_state.get("models_local") or []
 
         with col_c:
             if models_local:

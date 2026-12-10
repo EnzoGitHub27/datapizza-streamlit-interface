@@ -1074,6 +1074,38 @@ def test_local_from_ollama_list_keeps_asking_api_show(monkeypatch):
     assert at.session_state["_verdict"] == (True, "server") and show.calls == [(LOCAL, "gemma3:4b")]
 
 
+def test_local_list_arrives_at_startup_even_when_the_session_starts_empty(monkeypatch):
+    """app.py apre la sessione con models_local = []: prima della 1.22.0 con
+    quella chiave già presente l'elenco non arrivava mai al menu, che restava
+    un campo di testo fino al primo «🔄 Aggiorna»."""
+    local = LocalList(LOCAL_HTTP)
+    monkeypatch.setattr("ui.sidebar.llm_config.fetch_local_models", local)
+
+    def script():
+        from ui.sidebar.llm_config import render_llm_config
+
+        render_llm_config()
+
+    at = AppTest.from_function(script, default_timeout=30)
+    at.session_state["connection_type"] = "Local (Ollama)"
+    at.session_state["models_local"] = []  # come DEFAULTS di app.py
+    at.run()
+    assert not at.exception, at.exception
+    assert [w for w in at.sidebar.selectbox if w.label == "Modello"][0].options == LOCAL_HTTP["models"]
+    at.run()
+    assert local.calls == [LOCAL]
+
+
+def test_local_with_no_list_asks_once_and_not_again(monkeypatch):
+    local = LocalList({"models": [], "kind": "", "vision": {}, "source": "ollama list"})
+    at, _ = _sidebar(monkeypatch, Rete(), connection_type="Local (Ollama)", local=local)
+    for _ in range(3):
+        at.run()
+    assert local.calls == [LOCAL]  # l'elenco vuoto si ricorda: si richiede con «🔄 Aggiorna»
+    _click(at, "🔄 Aggiorna")
+    assert local.calls == [LOCAL, LOCAL]
+
+
 def test_local_with_no_list_keeps_the_text_field(monkeypatch):
     local = LocalList({"models": [], "kind": "", "vision": {}, "source": "ollama list"})
     at, _ = _sidebar(monkeypatch, Rete(), connection_type="Local (Ollama)", local=local)
