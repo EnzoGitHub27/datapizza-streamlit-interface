@@ -786,12 +786,50 @@ def test_failed_unload_is_one_line_that_says_why(monkeypatch, answer, wanted):
 
 
 def test_unload_accepted_but_still_loaded_is_said(monkeypatch):
+    waits = []
+    monkeypatch.setattr("ui.sidebar.loaded_models._pause", waits.append)
     unsloth = _unsloth(_v1(**{NEMOTRON: "loaded"}))
     rete = Rete(**{"192.168.1.21:8080": unsloth, "192.168.1.21:11434": _ollama()})
     at, _ = _sidebar(monkeypatch, rete)
     _refresh_models(at)
-    _click(at, UNLOAD_LABEL)  # il finto dice success, ma lo stato non cambia
+    before = len(rete.loaded_calls)
+    _click(at, UNLOAD_LABEL)  # il finto dice success, ma lo stato non cambia mai
     assert _has(at, "risulta ancora in memoria")
+    assert waits == [1.0, 2.0]  # riletto due volte prima di dirlo, poi basta
+    assert rete.asked()[before:].count(LLAMA_SERVER) == 3
+    assert len(rete.unload_calls) == 1  # il comando parte una volta sola
+
+
+def test_server_that_says_loaded_for_a_moment_after_the_unload(monkeypatch):
+    """Visto sulla Precision (10/12/2026): subito dopo /models/unload il
+    llama-server può dire ancora «loaded»; un secondo dopo dice «unloaded»."""
+    unsloth = _unsloth(_v1(**{NEMOTRON: "loaded"}))
+    rete = Rete(**{"192.168.1.21:8080": unsloth, "192.168.1.21:11434": _ollama()})
+    waits = []
+
+    def sleep(seconds):
+        waits.append(seconds)
+        unsloth.routes[("get", "/v1/models")] = FakeResponse(200, V1_NOTHING)
+
+    monkeypatch.setattr("ui.sidebar.loaded_models._pause", sleep)
+    at, _ = _sidebar(monkeypatch, rete)
+    _refresh_models(at)
+    _click(at, UNLOAD_LABEL)
+    assert waits == [1.0]
+    assert _has(at, f"✅ `{NEMOTRON}` scaricato dalla memoria.") and _has(at, NOTHING_LOADED)
+    assert not _has(at, "risulta ancora in memoria") and not _unload_buttons(at)
+
+
+def test_failed_unload_does_not_wait(monkeypatch):
+    waits = []
+    monkeypatch.setattr("ui.sidebar.loaded_models._pause", waits.append)
+    unsloth = _unsloth(_v1(**{NEMOTRON: "loaded"}))
+    unsloth.routes[("post", "/models/unload")] = FakeResponse(404, {})
+    rete = Rete(**{"192.168.1.21:8080": unsloth, "192.168.1.21:11434": _ollama()})
+    at, _ = _sidebar(monkeypatch, rete)
+    _refresh_models(at)
+    _click(at, UNLOAD_LABEL)
+    assert waits == [] and _has(at, "non scaricato")
 
 
 # === C. la sidebar: la voce sorella ==================================================

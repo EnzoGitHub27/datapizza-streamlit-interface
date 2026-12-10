@@ -29,6 +29,7 @@
 # In «Local» e con un indirizzo scritto a mano non c'è.
 # ============================================================================
 
+import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -48,6 +49,10 @@ CHOSEN_MARK = "il modello scelto"
 UNLOAD_LABEL = "Scarica dalla memoria"
 UNLOAD_WARNING = "Se qualcun altro lo sta usando, la sua risposta si interrompe."
 SIBLING_TIMEOUT_S = 3
+# Subito dopo lo sgancio un llama-server può dire ancora «loaded» per un
+# attimo (visto sulla Precision il 10/12/2026): se il modello risulta ancora
+# in memoria lo stato si rilegge, dopo queste attese, prima di dirlo.
+UNLOAD_RECHECK_WAITS_S = (1.0, 2.0)
 
 
 def _now() -> datetime:
@@ -125,6 +130,10 @@ def ask_loaded(
     return by_url[base_url]
 
 
+def _pause(seconds: float) -> None:
+    time.sleep(seconds)
+
+
 def _still_loaded(state: Dict[str, Any], name: str) -> bool:
     return any(same_model(m.get("name", ""), name, state.get("kind", ""))
                for m in state.get("models") or [])
@@ -147,15 +156,24 @@ def do_unload(
     «kind» è il tipo del server che riceve il comando.
     """
     on_sibling = bool(target_url) and target_url != base_url
-    if on_sibling:
-        result = unload_model(target_url, name, kind, "")
-        entry = ask_loaded(base_url, api_key, "", siblings)
-        state = next((s["state"] for s in entry["siblings"] if s["url"] == target_url),
-                     {"known": False, "error": "", "models": []})
-    else:
-        result = unload_model(base_url, name, kind, api_key)
+
+    def read_state():
+        if on_sibling:
+            entry = ask_loaded(base_url, api_key, "", siblings)
+            return entry, next(
+                (s["state"] for s in entry["siblings"] if s["url"] == target_url),
+                {"known": False, "error": "", "models": []})
         entry = ask_loaded(base_url, api_key, kind, siblings)
-        state = entry["state"]
+        return entry, entry["state"]
+
+    result = unload_model(target_url if on_sibling else base_url, name, kind,
+                          "" if on_sibling else api_key)
+    entry, state = read_state()
+    for wait in UNLOAD_RECHECK_WAITS_S:
+        if not (result["ok"] and _still_loaded(state, name)):
+            break
+        _pause(wait)
+        entry, state = read_state()
     if not result["ok"]:
         outcome = {"ok": False, "text": f"⚠️ `{name}` non scaricato: {result['error']}."}
     elif state.get("error") or not state.get("known"):
@@ -306,9 +324,9 @@ def render_loaded_box(
         if state.get("error"):
             box.caption(f"⚠️ Stato non disponibile: {state['error']}.")
         elif not state.get("known"):
-            box.caption(SERVER_DOES_NOT_SAY)
+            box.markdown(SERVER_DOES_NOT_SAY)
         elif not state.get("models"):
-            box.caption(NOTHING_LOADED)
+            box.markdown(NOTHING_LOADED)
         else:
             for loaded in state["models"]:
                 box.markdown(model_line(loaded, model, state.get("kind", "")))

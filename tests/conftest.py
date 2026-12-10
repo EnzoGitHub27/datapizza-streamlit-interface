@@ -123,6 +123,8 @@ def _i_modelli_senza_rete(monkeypatch):
         "ui.sidebar.loaded_models.unload_model",
         lambda *a, **k: {"ok": False, "error": "nei test lo sgancio non parte"},
     )
+    # dopo uno sgancio la sidebar può aspettare prima di rileggere lo stato
+    monkeypatch.setattr("ui.sidebar.loaded_models._pause", lambda seconds: None)
 
 
 def _troppi_file_aperti():
