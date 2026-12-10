@@ -22,7 +22,9 @@ from core.url_validator import is_blocked
 from core.egress import classify_destination, outside_label  # v1.16.0 P2
 from core.llm_client import REASONING_LEVELS, DEFAULT_REASONING_LEVEL  # v1.16.2
 from ui.file_upload import forget_vision_answers  # v1.21.0
-from ui.sidebar.loaded_models import ask_loaded, forget_loaded, render_loaded_box  # v1.22.0
+from ui.sidebar.loaded_models import (  # v1.22.0
+    ask_loaded, forget_loaded, render_loaded_box, sibling_servers,
+)
 
 
 def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, float, int]:
@@ -123,6 +125,9 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
         mode = get_remote_server_mode(remote_config)
 
         selected_server_url = None
+        # v1.22.0 — le voci del file fra cui cercare «la stessa macchina»;
+        # resta vuoto quando l'indirizzo è scritto a mano
+        yaml_servers = []
 
         # MODE: FIXED (solo server default, no scelta)
         if mode == "fixed" and remote_config:
@@ -135,6 +140,7 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
                 if default_server.get("description"):
                     container.caption(default_server["description"])
                 selected_server_url = f"http://{default_server['host']}:{default_server['port']}/v1"
+                yaml_servers = servers
             else:
                 container.error("⚠️ Nessun server configurato in remote_servers.yaml")
                 selected_server_url = "http://localhost:11434/v1"
@@ -157,6 +163,7 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
                 if selected_server.get("description"):
                     container.caption(selected_server["description"])
                 selected_server_url = f"http://{selected_server['host']}:{selected_server['port']}/v1"
+                yaml_servers = servers
             else:
                 container.error("⚠️ Nessun server configurato in remote_servers.yaml")
                 selected_server_url = "http://localhost:11434/v1"
@@ -200,6 +207,7 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
                 )
             else:
                 selected_server_url, description = server_map[selected_option]
+                yaml_servers = servers
                 # Mostra descrizione se disponibile
                 if description:
                     container.caption(description)
@@ -218,6 +226,8 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
         # pulsante: scegliere un server spento non ferma la pagina.
         by_url = st.session_state.setdefault("models_remote_by_url", {})
         entry = by_url.get(base_url) or {}
+        # v1.22.0 — le altre voci del file sulla stessa macchina (stesso host)
+        siblings = sibling_servers(yaml_servers, base_url)
 
         def _remember(field: str, value: str) -> None:
             by_url.setdefault(base_url, {})[field] = value
@@ -260,7 +270,7 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
                         # v1.22.0 — con l'elenco, che cosa c'è in memoria.
                         # Se l'elenco non è arrivato non si chiede altro.
                         if entry["kind"]:
-                            ask_loaded(base_url, api_key, kind=entry["kind"])
+                            ask_loaded(base_url, api_key, kind=entry["kind"], siblings=siblings)
                         else:
                             forget_loaded(base_url)
 
@@ -291,7 +301,7 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
 
         # v1.22.0 — sotto il menu, che cosa il server ha in memoria
         render_loaded_box(container, connection_type, base_url, api_key,
-                          model=model, kind=entry.get("kind", ""))
+                          model=model, kind=entry.get("kind", ""), siblings=siblings)
 
     # ========== CLOUD PROVIDER ==========
     else:
