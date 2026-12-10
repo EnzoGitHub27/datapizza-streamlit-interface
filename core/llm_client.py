@@ -51,6 +51,37 @@ def get_local_ollama_models() -> List[str]:
         return []
 
 
+LOCAL_MODELS_TIMEOUT_S = 5
+
+
+def fetch_local_models(
+    base_url: str,
+    timeout: float = LOCAL_MODELS_TIMEOUT_S,
+    session: Any = None,
+    fallback: Any = None,
+) -> Dict[str, Any]:
+    """
+    L'elenco dei modelli di «Local (Ollama)» (v1.22.0): via HTTP a /api/tags
+    del Base URL, con «ollama list» come ripiego se la richiesta non riesce.
+
+    Via HTTP arrivano anche le «capabilities» (chi legge le immagini), e
+    l'elenco non dipende dal comando «ollama» nel PATH.
+
+    Args:
+        fallback: la funzione del ripiego (di serie get_local_ollama_models)
+
+    Returns:
+        {"models": [...], "kind": "ollama" | "openai" | "", "vision": {...},
+         "source": "http" | "ollama list"}
+    """
+    fetched = fetch_remote_models(base_url, timeout=timeout, session=session)
+    if fetched["models"]:
+        return {"models": fetched["models"], "kind": fetched["kind"],
+                "vision": fetched.get("vision") or {}, "source": "http"}
+    names = (fallback or get_local_ollama_models)()
+    return {"models": names, "kind": "", "vision": {}, "source": "ollama list"}
+
+
 # 🆕 v1.20.0 — l'elenco dei modelli di un Remote host, anche se non è Ollama.
 # Prima /api/tags (Ollama: una chiamata sola, come dalla 1.4.0); se il server
 # non è Ollama (404, un altro codice, una risposta che non è l'elenco di
@@ -106,8 +137,10 @@ def fetch_remote_models(
          "vision": {nome: True | False}}
         «error» è una riga per l'utente, vuota se l'elenco è arrivato.
         «vision» (v1.21.0) dice, per i modelli di cui il server lo dichiara
-        in /v1/models, se accettano le immagini; Ollama nell'elenco non lo
-        dice (vedi fetch_model_vision), e il dizionario resta vuoto.
+        nell'elenco, se accettano le immagini: «architecture.input_modalities»
+        in /v1/models, «capabilities» in /api/tags (v1.22.0). Un Ollama che
+        nell'elenco non lo dà lascia il dizionario vuoto (vedi
+        fetch_model_vision).
         Non solleva eccezioni.
     """
     http = session or requests
@@ -156,7 +189,9 @@ def fetch_remote_models(
                         "error": f"Il server {where} risponde, ma non elenca nessun modello. "
                                  f"{_MANUAL_HINT}"}
             # v1.21.0 — dalla stessa risposta, chi accetta le immagini
-            vision = _vision_from_openai_list(data) if kind == "openai" else {}
+            # v1.22.0 — anche Ollama, quando l'elenco porta «capabilities»
+            vision = (_vision_from_openai_list(data) if kind == "openai"
+                      else _vision_from_ollama_list(data))
             return {"models": names, "kind": kind, "error": "", "vision": vision}
         codes.append(response.status_code)
 
@@ -176,7 +211,8 @@ def fetch_remote_models(
 # 🆕 v1.21.0 — le immagini: chiederlo al server invece che al nome.
 #   llama-server (e chi lo imita): in /v1/models ogni voce può avere
 #       "architecture": {"input_modalities": ["text", "image", ...]}
-#   Ollama: POST /api/show {"model": nome} → "capabilities": [..., "vision"]
+#   Ollama: "capabilities": [..., "vision"] già in /api/tags (v1.22.0); per
+#       un Ollama che nell'elenco non lo dà, POST /api/show {"model": nome}
 # Tre risposte: True, False, None. None vuol dire «non si sa» (il server non
 # lo dice, è spento, la risposta non si legge): lì decide chi chiama, con
 # l'elenco dei nomi di sempre (VISION_MODEL_PATTERNS).
@@ -194,6 +230,21 @@ def _vision_from_openai_list(data: Any) -> Dict[str, bool]:
         modalities = architecture.get("input_modalities") if isinstance(architecture, dict) else None
         if isinstance(modalities, list):
             vision[item["id"]] = "image" in modalities
+    return vision
+
+
+def _vision_from_ollama_list(data: Any) -> Dict[str, bool]:
+    """Da /api/tags (v1.22.0): {nome: accetta le immagini}, solo per i modelli
+    che nell'elenco portano «capabilities». Un Ollama che non lo dà: vuoto,
+    e si chiede /api/show (fetch_model_vision)."""
+    vision: Dict[str, bool] = {}
+    items = data.get("models") if isinstance(data, dict) else None
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+            continue
+        capabilities = item.get("capabilities")
+        if isinstance(capabilities, list):
+            vision[item["name"]] = "vision" in capabilities
     return vision
 
 

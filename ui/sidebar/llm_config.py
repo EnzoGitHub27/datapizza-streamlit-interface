@@ -18,13 +18,36 @@ from config.settings import (
     get_api_key_message
 )
 from core import get_local_ollama_models
+from core.llm_client import fetch_local_models  # v1.22.0
 from core.url_validator import is_blocked
 from core.egress import classify_destination, outside_label  # v1.16.0 P2
 from core.llm_client import REASONING_LEVELS, DEFAULT_REASONING_LEVEL  # v1.16.2
 from ui.file_upload import forget_vision_answers  # v1.21.0
+from ui.file_upload import LOCAL_INFO_KEY, VISION_MARK, known_vision  # v1.22.0
 from ui.sidebar.loaded_models import (  # v1.22.0
     ask_loaded, forget_loaded, render_loaded_box, sibling_servers,
 )
+
+
+def _local_kind(base_url: str) -> str:
+    """Il tipo del server di «Local», se l'elenco via HTTP l'ha detto."""
+    info = st.session_state.get(LOCAL_INFO_KEY) or {}
+    return info.get("kind", "") if info.get("base_url") == base_url else ""
+
+
+def _load_local_models(base_url: str) -> list:
+    """
+    v1.22.0 — l'elenco di «Local (Ollama)»: via HTTP a /api/tags del Base
+    URL (così arrivano anche le «capabilities»), con «ollama list» come
+    ripiego. Ricorda l'elenco e quello che il server ha detto.
+    """
+    fetched = fetch_local_models(base_url, fallback=get_local_ollama_models)
+    st.session_state["models_local"] = fetched["models"]
+    st.session_state[LOCAL_INFO_KEY] = {
+        "base_url": base_url, "kind": fetched.get("kind", ""),
+        "vision": fetched.get("vision") or {},
+    }
+    return fetched["models"]
 
 
 def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, float, int]:
@@ -83,16 +106,18 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
         col_r, col_c = container.columns([3, 1])
         with col_r:
             if st.button("🔄 Aggiorna", use_container_width=True):
-                st.session_state["models_local"] = get_local_ollama_models()
+                _load_local_models(base_url)  # v1.22.0: via HTTP
                 forget_vision_answers(base_url)  # v1.21.0
                 # v1.22.0 — con l'elenco, che cosa c'è in memoria
                 blocked, _reason = is_blocked(base_url)
                 if not blocked:
-                    ask_loaded(base_url)
+                    ask_loaded(base_url, kind=_local_kind(base_url))
 
-        models_local = st.session_state.get("models_local", get_local_ollama_models())
-        if not st.session_state.get("models_local"):
-            st.session_state["models_local"] = models_local
+        # L'elenco si chiede una volta per sessione, poi solo con il pulsante
+        # (prima «ollama list» partiva a ogni ridisegno della pagina)
+        if "models_local" not in st.session_state:
+            _load_local_models(base_url)
+        models_local = st.session_state["models_local"]
 
         with col_c:
             if models_local:
@@ -105,8 +130,12 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
         else:
             model = container.text_input("Modello", value="llama3.2")
 
-        # v1.22.0 — sotto il menu, che cosa il server ha in memoria
-        render_loaded_box(container, connection_type, base_url, model=model)
+        # v1.22.0 — sotto il menu: il segno delle immagini, quando il server
+        # l'ha già detto, e che cosa ha in memoria
+        if known_vision(connection_type, model, base_url):
+            container.caption(VISION_MARK)
+        render_loaded_box(container, connection_type, base_url, model=model,
+                          kind=_local_kind(base_url))
 
     # ========== REMOTE HOST ==========
     elif connection_type == "Remote host":
@@ -299,7 +328,10 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
             # Nessun bottone refresh, solo text_input
             model = _typed_model()
 
-        # v1.22.0 — sotto il menu, che cosa il server ha in memoria
+        # v1.22.0 — sotto il menu: il segno delle immagini, quando il server
+        # l'ha già detto, e che cosa ha in memoria
+        if known_vision(connection_type, model, base_url):
+            container.caption(VISION_MARK)
         render_loaded_box(container, connection_type, base_url, api_key,
                           model=model, kind=entry.get("kind", ""), siblings=siblings)
 
