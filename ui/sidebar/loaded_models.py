@@ -13,6 +13,12 @@
 #       "state": <la risposta di fetch_loaded_models>}}
 # Dentro ci sono solo nome, stato, byte e scadenza: gli argomenti e il preset
 # che il llama-server dà con lo stato (i percorsi dei file) non arrivano qui.
+#
+# Accanto a ogni modello in memoria c'è «Scarica dalla memoria»: senza
+# conferma, perché il modello si ricarica da solo alla domanda dopo. Dopo lo
+# sgancio lo stato si richiede una volta, e il riquadro dice com'è andata
+# («outcome», accanto ad «at» e «state»). Solo scaricare dalla memoria: niente
+# «carica», niente cancellazione di file.
 # ============================================================================
 
 from datetime import datetime, timezone
@@ -20,7 +26,7 @@ from typing import Any, Dict, Optional
 
 import streamlit as st
 
-from core.llm_client import fetch_loaded_models
+from core.llm_client import fetch_loaded_models, unload_model
 
 LOADED_KEY = "loaded_by_url"
 ASKING_CONNECTIONS = ("Local (Ollama)", "Remote host")
@@ -31,6 +37,8 @@ NEVER_ASKED = "Premi «🔄 Aggiorna stato» per vedere che cosa c'è in memoria
 NOTHING_LOADED = "Nessun modello in memoria."
 SERVER_DOES_NOT_SAY = "Il server non lo dice."
 CHOSEN_MARK = "il modello scelto"
+UNLOAD_LABEL = "Scarica dalla memoria"
+UNLOAD_WARNING = "Se qualcun altro lo sta usando, la sua risposta si interrompe."
 
 
 def _now() -> datetime:
@@ -54,6 +62,33 @@ def ask_loaded(base_url: str, api_key: str = "", kind: str = "") -> Dict[str, An
     state = fetch_loaded_models(base_url, api_key, kind=kind or previous.get("kind", ""))
     by_url[base_url] = {"at": _now().strftime("%H:%M:%S"), "state": state}
     return by_url[base_url]
+
+
+def _still_loaded(state: Dict[str, Any], name: str) -> bool:
+    return any(same_model(m.get("name", ""), name, state.get("kind", ""))
+               for m in state.get("models") or [])
+
+
+def do_unload(base_url: str, name: str, kind: str, api_key: str = "") -> Dict[str, Any]:
+    """
+    Il pulsante «Scarica dalla memoria»: manda il comando al server, poi
+    richiede lo stato una volta e scrive com'è andata.
+    """
+    result = unload_model(base_url, name, kind, api_key)
+    entry = ask_loaded(base_url, api_key, kind)
+    state = entry["state"]
+    if not result["ok"]:
+        outcome = {"ok": False, "text": f"⚠️ `{name}` non scaricato: {result['error']}."}
+    elif state.get("error") or not state.get("known"):
+        outcome = {"ok": True, "text": f"✅ Il server ha accettato di scaricare `{name}`, "
+                                       "ma lo stato di adesso non si legge."}
+    elif _still_loaded(state, name):
+        outcome = {"ok": False, "text": f"⚠️ Il server ha accettato il comando, ma `{name}` "
+                                        "risulta ancora in memoria: aggiorna lo stato fra poco."}
+    else:
+        outcome = {"ok": True, "text": f"✅ `{name}` scaricato dalla memoria."}
+    entry["outcome"] = outcome
+    return entry
 
 
 def _gb(n_bytes: int) -> str:
@@ -165,6 +200,8 @@ def render_loaded_box(
     entry = (st.session_state.get(LOADED_KEY) or {}).get(base_url)
     if entry:
         state = entry["state"]
+        if entry.get("outcome"):
+            box.caption(entry["outcome"]["text"])
         if state.get("error"):
             box.caption(f"⚠️ Stato non disponibile: {state['error']}.")
         elif not state.get("known"):
@@ -174,6 +211,14 @@ def render_loaded_box(
         else:
             for loaded in state["models"]:
                 box.markdown(model_line(loaded, model, state.get("kind", "")))
+                box.button(
+                    UNLOAD_LABEL,
+                    key=f"unload::{base_url}::{loaded['name']}",
+                    use_container_width=True,
+                    on_click=do_unload,
+                    args=(base_url, loaded["name"], state.get("kind", ""), api_key),
+                )
+            box.caption(UNLOAD_WARNING)
         box.caption(f"Stato delle {entry['at']}: non è in diretta.")
     else:
         box.caption(NEVER_ASKED)

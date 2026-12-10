@@ -249,6 +249,7 @@ def fetch_model_vision(
 # «status» porta anche «args» e «preset», con i percorsi dei file sulla
 # macchina: da qui escono solo il nome e lo stato, il resto non si tiene.
 LOADED_TIMEOUT_S = 5
+UNLOAD_TIMEOUT_S = 15
 _IN_MEMORY_STATES = ("loaded", "loading")
 
 
@@ -379,6 +380,76 @@ def fetch_loaded_models(
             return result(False, error=f"{where} ha rifiutato la chiave ({refused})")
         return result(False, error=f"{where} chiede una chiave ({refused}): scrivila in «API Key»")
     return result(False, answered_kind)
+
+
+def unload_model(
+    base_url: str,
+    model: str,
+    kind: str,
+    api_key: str = "",
+    timeout: float = UNLOAD_TIMEOUT_S,
+    session: Any = None,
+) -> Dict[str, Any]:
+    """
+    Scarica un modello dalla memoria del server (v1.22.0). Solo questo:
+    non carica, non cancella file. Il modello si ricarica da solo alla
+    domanda dopo.
+
+    Args:
+        kind: "ollama" (POST /api/generate, keep_alive 0) oppure "openai"
+            (llama-server: POST /models/unload); lo dice fetch_loaded_models
+
+    Returns:
+        {"ok": bool, "error": "..."}: «error» è una riga per l'utente.
+        Non solleva eccezioni.
+    """
+    root = _server_root(base_url)
+    where = _host_label(root)
+
+    def fail(reason: str) -> Dict[str, Any]:
+        return {"ok": False, "error": reason}
+
+    if not model:
+        return fail("manca il nome del modello")
+    if kind == "ollama":
+        url, body = root + "/api/generate", {"model": model, "keep_alive": 0}
+    elif kind == "openai":
+        url, body = root + "/models/unload", {"model": model}
+    else:
+        return fail("non si sa che tipo di server è: premi «🔄 Aggiorna stato» e riprova")
+
+    blocked, reason = is_blocked(url)
+    if blocked:
+        print(f"⚠️ Richiesta non eseguita verso {url}: {reason}")
+        return fail(f"indirizzo bloccato per sicurezza ({reason})")
+    kwargs: Dict[str, Any] = {"json": body, "timeout": timeout}
+    if api_key:
+        kwargs["headers"] = {"Authorization": f"Bearer {api_key}"}
+    try:
+        response = (session or requests).post(url, **kwargs)
+    except requests.Timeout:
+        return fail(f"{where} non ha risposto entro {timeout:g} secondi")
+    except requests.RequestException:
+        return fail(f"{where} non risponde (server spento o indirizzo sbagliato)")
+
+    code = response.status_code
+    if code in (401, 403):
+        if api_key:
+            return fail(f"{where} ha rifiutato la chiave ({code})")
+        return fail(f"{where} chiede una chiave ({code}): scrivila in «API Key»")
+    if code in (404, 405, 501):
+        if kind == "ollama":
+            return fail(f"{where} non conosce il modello o il comando ({code})")
+        return fail(f"{where} non conosce il comando per scaricare un modello ({code})")
+    if code != 200:
+        return fail(f"{where} ha risposto {code}")
+    try:
+        data = response.json()
+    except Exception:
+        data = None
+    if kind == "openai" and isinstance(data, dict) and data.get("success") is False:
+        return fail(f"{where} ha risposto che lo sgancio non è riuscito")
+    return {"ok": True, "error": ""}
 
 
 def get_remote_models(base_url: str, api_key: str = "") -> List[str]:
