@@ -22,6 +22,7 @@ from core.url_validator import is_blocked
 from core.egress import classify_destination, outside_label  # v1.16.0 P2
 from core.llm_client import REASONING_LEVELS, DEFAULT_REASONING_LEVEL  # v1.16.2
 from ui.file_upload import forget_vision_answers  # v1.21.0
+from ui.sidebar.loaded_models import ask_loaded, forget_loaded, render_loaded_box  # v1.22.0
 
 
 def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, float, int]:
@@ -82,6 +83,10 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
             if st.button("🔄 Aggiorna", use_container_width=True):
                 st.session_state["models_local"] = get_local_ollama_models()
                 forget_vision_answers(base_url)  # v1.21.0
+                # v1.22.0 — con l'elenco, che cosa c'è in memoria
+                blocked, _reason = is_blocked(base_url)
+                if not blocked:
+                    ask_loaded(base_url)
 
         models_local = st.session_state.get("models_local", get_local_ollama_models())
         if not st.session_state.get("models_local"):
@@ -97,6 +102,9 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
             model = container.selectbox("Modello", models_local, index=idx, key="model_select")
         else:
             model = container.text_input("Modello", value="llama3.2")
+
+        # v1.22.0 — sotto il menu, che cosa il server ha in memoria
+        render_loaded_box(container, connection_type, base_url, model=model)
 
     # ========== REMOTE HOST ==========
     elif connection_type == "Remote host":
@@ -249,6 +257,12 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
                                  "vision": _fetched.get("vision") or {}}
                         by_url[base_url] = entry
                         forget_vision_answers(base_url)
+                        # v1.22.0 — con l'elenco, che cosa c'è in memoria.
+                        # Se l'elenco non è arrivato non si chiede altro.
+                        if entry["kind"]:
+                            ask_loaded(base_url, api_key, kind=entry["kind"])
+                        else:
+                            forget_loaded(base_url)
 
             models_remote = entry.get("models", [])
 
@@ -274,6 +288,10 @@ def render_llm_config(container=None) -> Tuple[str, str, str, str, str, str, flo
         else:
             # Nessun bottone refresh, solo text_input
             model = _typed_model()
+
+        # v1.22.0 — sotto il menu, che cosa il server ha in memoria
+        render_loaded_box(container, connection_type, base_url, api_key,
+                          model=model, kind=entry.get("kind", ""))
 
     # ========== CLOUD PROVIDER ==========
     else:
